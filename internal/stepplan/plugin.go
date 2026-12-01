@@ -16,7 +16,7 @@ import (
 
 const (
 	ProviderID = "step-plan"
-	Version    = "0.1.0-test.20261202.1"
+	Version    = "0.1.0-test.20261202.2"
 	modelID    = "step-5"
 	modelAlias = ProviderID + "/" + modelID
 	clientName = "cli-proxy-api"

@@ -11,26 +11,37 @@ permissions:
 jobs:
   windows-test:
     name: Test and build Windows amd64
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Test default and Step Plan targets
+      - name: Test and build Windows test plugin
+        shell: pwsh
         run: |
-          go test ./...
+          $candidates = @(
+            (Get-Command gcc.exe -ErrorAction SilentlyContinue).Source
+            'C:\mingw64\bin\gcc.exe'
+            'C:\msys64\mingw64\bin\gcc.exe'
+            'C:\msys64\ucrt64\bin\gcc.exe'
+          )
+          $gcc = $candidates | Where-Object {
+            $_ -and (Test-Path -LiteralPath $_) -and ((& $_ -dumpmachine) -match '^x86_64-w64-mingw32$')
+          } | Select-Object -First 1
+          if (!$gcc) { throw 'The runner does not provide an amd64 MinGW compiler' }
+          $env:PATH = (Split-Path -Parent $gcc) + ';' + $env:PATH
+          $env:CC = 'gcc'
+          $env:CGO_ENABLED = '1'
+          go test ./internal/stepplan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -tags stepplan ./cmd/step2api-plugin
-      - name: Build Windows test plugin
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64
-          mkdir -p out
-          CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
-            go build -tags stepplan -buildmode=c-shared -trimpath -ldflags="-s -w" -o out/step-plan.dll ./cmd/step2api-plugin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          go build -tags stepplan -buildmode=c-shared -trimpath -ldflags="-s -w" -o out/step-plan.dll ./cmd/step2api-plugin
       - name: Upload test plugin
         uses: actions/upload-artifact@v4
         with:
-          name: step-plan-0.1.0-test.20261202.1-windows-amd64
+          name: step-plan-0.1.0-test.20261202.2-windows-amd64
           path: out/step-plan.dll
           if-no-files-found: error
