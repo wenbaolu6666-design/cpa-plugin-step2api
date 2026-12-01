@@ -1,0 +1,36 @@
+name: Step Plan test build
+
+on:
+  push:
+    branches:
+      - "WenPaul/step-plan-oauth"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-test:
+    name: Test and build Windows amd64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test default and Step Plan targets
+        run: |
+          go test ./...
+          go test -tags stepplan ./cmd/step2api-plugin
+      - name: Build Windows test plugin
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          mkdir -p out
+          CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
+            go build -tags stepplan -buildmode=c-shared -trimpath -ldflags="-s -w" -o out/step-plan.dll ./cmd/step2api-plugin
+      - name: Upload test plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: step-plan-0.1.0-test.20261202.1-windows-amd64
+          path: out/step-plan.dll
+          if-no-files-found: error

@@ -67,21 +67,24 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/WenPaul/cpa-plugin-step2api/internal/cpa"
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginabi"
 )
+
+type nativePlugin interface {
+	HandleMethod(string, []byte) (any, error)
+}
 
 var (
 	hostAPI    atomic.Pointer[C.cliproxy_host_api]
 	pluginMu   sync.Mutex
-	pluginInst *cpa.Plugin
+	pluginInst nativePlugin
 )
 
-func getPlugin() *cpa.Plugin {
+func getPlugin() nativePlugin {
 	pluginMu.Lock()
 	defer pluginMu.Unlock()
 	if pluginInst == nil {
-		pluginInst = cpa.NewPlugin(callHostABI)
+		pluginInst = newNativePlugin()
 	}
 	return pluginInst
 }
@@ -97,7 +100,7 @@ func cliproxyPluginInit(host *C.cliproxy_host_api, out *C.cliproxy_plugin_api) C
 		return -1
 	}
 	hostAPI.Store(host)
-	getPlugin().SetHostCall(callHostABI)
+	getPlugin()
 	C.fill_plugin_api(out)
 	return 0
 }
