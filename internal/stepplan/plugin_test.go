@@ -65,7 +65,7 @@ func TestBrowserLoginProducesOnlyPlanCredential(t *testing.T) {
 		t.Fatalf("completed poll was not idempotent: calls=%d err=%v", authCalls, err)
 	}
 	models, err := modelsForAuth(marshal(t, pluginapi.AuthModelRequest{AuthProvider: ProviderID, Metadata: got.Auth.Metadata}))
-	if err != nil || len(models.Models) != 1 || models.Models[0].ID != modelAlias {
+	if err != nil || len(models.Models) != 1 || models.Models[0].ID != modelAlias || models.Models[0].DisplayName != modelAlias {
 		t.Fatalf("model not published for authenticated account: %v", err)
 	}
 }
