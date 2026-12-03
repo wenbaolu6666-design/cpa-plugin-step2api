@@ -169,7 +169,7 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 		Metadata: pluginapi.Metadata{
 			Name:             PluginID,
 			Version:          Version,
-			Author:           "WenPaul",
+			Author:           "wenbaolu6666-design",
 			GitHubRepository: "https://github.com/wenbaolu6666-design/cpa-plugin-step2api",
 			Logo:             "https://raw.githubusercontent.com/wenbaolu6666-design/cpa-plugin-step2api/main/assets/logo.png",
 			ConfigFields: []pluginapi.ConfigField{
