@@ -10,7 +10,7 @@ const (
 	PluginID   = "step2api"
 	PluginName = "Step2API"
 	ProviderID = "step2api"
-	Version    = "1.0.68"
+	Version    = "1.0.69"
 )
 
 type PluginConfig struct {
@@ -97,3 +97,4 @@ func CleanModelName(model, prefix string) string {
 	m = strings.TrimPrefix(m, "step/")
 	return m
 }
+

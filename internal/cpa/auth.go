@@ -113,6 +113,7 @@ func (p *Plugin) handleAuthParse(raw []byte) (any, error) {
 		Auth: pluginapi.AuthData{
 			Provider: ProviderID,
 			ID:       accID,
+			FileName: strings.TrimSpace(req.FileName),
 			Label:    "StepFun Studio (" + accID + ")",
 			Metadata: metadata,
 			Attributes: map[string]string{
@@ -182,6 +183,7 @@ func (p *Plugin) handleAuthLoginPoll(raw []byte) (any, error) {
 			Auth: pluginapi.AuthData{
 				Provider: ProviderID,
 				ID:       session.Account.AccountID,
+				FileName: "step2api-" + session.Account.AccountID + ".json",
 				Label:    "StepFun Studio (" + session.Account.AccountID + ")",
 				Metadata: withNote(map[string]any{
 					"account_id":     session.Account.AccountID,
