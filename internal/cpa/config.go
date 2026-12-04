@@ -10,7 +10,7 @@ const (
 	PluginID   = "step2api"
 	PluginName = "Step2API"
 	ProviderID = "step2api"
-	Version    = "1.0.70"
+	Version    = "1.0.71"
 )
 
 type PluginConfig struct {

@@ -24,7 +24,7 @@ func makeTestOasisToken(exp time.Time) string {
 	return jwt + "..." + jwt
 }
 
-func TestQuotaFetchExcludesOpenPlatformAndStepPlanMetrics(t *testing.T) {
+func TestQuotaFetchExposesMonthlyWindowsWithoutOpenPlatformMetrics(t *testing.T) {
 	var platformPlanCalls atomic.Int32
 	var accountBalanceCalls atomic.Int32
 
@@ -34,9 +34,13 @@ func TestQuotaFetchExcludesOpenPlatformAndStepPlanMetrics(t *testing.T) {
 		case stepstudio.QueryStudioRateLimitPath:
 			_, _ = w.Write([]byte(`{
 				"free_rate": 0.42,
+				"five_hour_usage_left_rate": 1,
+				"five_hour_usage_reset_time": "0",
+				"weekly_usage_left_rate": 1,
+				"weekly_usage_reset_time": "0",
 				"credit_rate_limit": {
 					"subscription_credit_left_rate": 0.85,
-					"subscription_Credit_reset_time": "1798761600"
+					"subscription_Credit_reset_time": "1798282800"
 				}
 			}`))
 		case stepstudio.GetStepPlanStatusPath:
@@ -45,7 +49,7 @@ func TestQuotaFetchExcludesOpenPlatformAndStepPlanMetrics(t *testing.T) {
 				"subscription": {
 					"name": "Plus",
 					"auto_renew": true,
-					"expired_at": "1798761600"
+					"expired_at": "1798286035"
 				}
 			}`))
 		case stepstudio.QueryStepPlanRateLimitPath:
@@ -83,28 +87,25 @@ func TestQuotaFetchExcludesOpenPlatformAndStepPlanMetrics(t *testing.T) {
 		t.Fatalf("返回类型异常: %T", res)
 	}
 
-	if platformPlanCalls.Load() != 0 {
-		t.Errorf("不应再请求开放平台 Step Plan 月池接口，实际调用次数: %d", platformPlanCalls.Load())
-	}
-	if accountBalanceCalls.Load() != 0 {
-		t.Errorf("不应再请求开放平台现金余额接口，实际调用次数: %d", accountBalanceCalls.Load())
+	if platformPlanCalls.Load() != 0 || accountBalanceCalls.Load() != 0 {
+		t.Errorf("不应再请求开放平台接口: plan=%d balance=%d", platformPlanCalls.Load(), accountBalanceCalls.Load())
 	}
 
-	if len(got.Groups) != 1 || got.Groups[0].DisplayName != "AI Studio (网页会话)" {
-		t.Fatalf("配额分组仅应保留 AI Studio (网页会话)，实际得到: %+v", got.Groups)
+	if len(got.Groups) != 1 || got.Groups[0].DisplayName != "" {
+		t.Fatalf("配额分组应使用精简无前缀分组，实际得到: %+v", got.Groups)
 	}
-	if len(got.Groups[0].Buckets) != 2 {
-		t.Fatalf("Plus 账号应保留 Studio 免费额度与 Studio Plus 额度两项，实际得到: %+v", got.Groups[0].Buckets)
+	buckets := got.Groups[0].Buckets
+	if len(buckets) != 2 {
+		t.Fatalf("Plus 账号应返回 2 个月度窗口项，实际得到: %+v", buckets)
 	}
-	for _, g := range got.Groups {
-		if strings.Contains(g.DisplayName, "开放平台") || strings.Contains(g.DisplayName, "Step Plan") {
-			t.Errorf("不应包含开放平台分组: %+v", g)
-		}
+	if buckets[0].Window != "Studio 月度免费额度" || buckets[0].ResetTime == "" {
+		t.Errorf("第一项应为带重置时间的 Studio 月度免费额度，实际得到: %+v", buckets[0])
 	}
-	for _, m := range got.Summary {
-		if m.Key == "platform_balance" || m.Key == "cost_total" || strings.Contains(m.Label, "现金余额") || strings.Contains(m.Label, "累计消费") {
-			t.Errorf("Summary 不应再包含开放平台现金余额或累计消费: %+v", m)
-		}
+	if buckets[1].Window != "Studio Plus 月度额度" || buckets[1].ResetTime == "" || !strings.Contains(buckets[1].Description, "有效期至") {
+		t.Errorf("第二项应为带重置时间与有效期的 Studio Plus 月度额度，实际得到: %+v", buckets[1])
+	}
+	if len(got.Summary) != 0 {
+		t.Errorf("Summary 不应再生成底部无窗口空进度条，实际得到: %+v", got.Summary)
 	}
 }
 

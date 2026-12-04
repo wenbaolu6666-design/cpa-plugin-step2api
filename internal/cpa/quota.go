@@ -134,14 +134,35 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 			},
 		}
 
-		// 仅展示 AI Studio（网页会话）自身额度；开放平台 / Step Plan 额度已由独立插件负责展示
+		// 仅展示 AI Studio（网页会话）自身周期窗口额度，标题携带周期词以触发客户端渲染窗口用量与预测面板
+		cstZone := time.FixedZone("CST", 8*3600)
 		var studioBuckets []pluginapi.QuotaBucket
-		now := time.Now()
-		nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, now.Location())
+		now := time.Now().In(cstZone)
+		nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, cstZone)
+
+		if rateLimit.FiveHourUsageResetTime != "" && rateLimit.FiveHourUsageResetTime != "0" {
+			if sec, err := strconv.ParseInt(rateLimit.FiveHourUsageResetTime, 10, 64); err == nil && sec > 0 {
+				studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
+					Window:            "5 小时限额",
+					RemainingFraction: math.Max(0, math.Min(1, rateLimit.FiveHourUsageLeftRate)),
+					ResetTime:         time.Unix(sec, 0).In(cstZone).Format(time.RFC3339),
+				})
+			}
+		}
+
+		if rateLimit.WeeklyUsageResetTime != "" && rateLimit.WeeklyUsageResetTime != "0" {
+			if sec, err := strconv.ParseInt(rateLimit.WeeklyUsageResetTime, 10, 64); err == nil && sec > 0 {
+				studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
+					Window:            "周限额",
+					RemainingFraction: math.Max(0, math.Min(1, rateLimit.WeeklyUsageLeftRate)),
+					ResetTime:         time.Unix(sec, 0).In(cstZone).Format(time.RFC3339),
+				})
+			}
+		}
 
 		studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
-			Window:            "Studio 免费额度",
-			RemainingFraction: rateLimit.FreeRate,
+			Window:            "Studio 月度免费额度",
+			RemainingFraction: math.Max(0, math.Min(1, rateLimit.FreeRate)),
 			ResetTime:         nextMonth.Format(time.RFC3339),
 			Description:       "每月 1 日刷新 · 会话优先消耗",
 		})
@@ -149,7 +170,7 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 		studioPlanResetStr := ""
 		if rateLimit.CreditRateLimit != nil && rateLimit.CreditRateLimit.SubscriptionCreditResetTime != "" && rateLimit.CreditRateLimit.SubscriptionCreditResetTime != "0" {
 			if sec, err := strconv.ParseInt(rateLimit.CreditRateLimit.SubscriptionCreditResetTime, 10, 64); err == nil && sec > 0 {
-				studioPlanResetStr = time.Unix(sec, 0).Format(time.RFC3339)
+				studioPlanResetStr = time.Unix(sec, 0).In(cstZone).Format(time.RFC3339)
 			}
 		}
 		if hasPlan {
@@ -163,7 +184,12 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 			}
 			if planStatus.NextRenew != nil && planStatus.NextRenew.NextDeductAt != "" {
 				if sec, err := strconv.ParseInt(planStatus.NextRenew.NextDeductAt, 10, 64); err == nil && sec > 0 {
-					renewDesc += " · 下次扣费 " + time.Unix(sec, 0).Format("01-02 15:04")
+					renewDesc += " · 下次扣费 " + time.Unix(sec, 0).In(cstZone).Format("01-02 15:04")
+				}
+			}
+			if planStatus.Subscription.ExpiredAt != "" && planStatus.Subscription.ExpiredAt != "0" {
+				if sec, err := strconv.ParseInt(planStatus.Subscription.ExpiredAt, 10, 64); err == nil && sec > 0 {
+					renewDesc += " · 有效期至 " + time.Unix(sec, 0).In(cstZone).Format("2006-01-02")
 				}
 			}
 			plusDesc := "Plus 待启用 · 免费额度用完后自动启用"
@@ -172,7 +198,7 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 			}
 			plusDesc += " · " + renewDesc
 			studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
-				Window:            "Studio Plus 额度",
+				Window:            "Studio Plus 月度额度",
 				RemainingFraction: plusRemaining,
 				ResetTime:         studioPlanResetStr,
 				Description:       plusDesc,
@@ -180,22 +206,8 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 		}
 
 		resp.Groups = append(resp.Groups, pluginapi.QuotaGroup{
-			DisplayName: "AI Studio (网页会话)",
-			Buckets:     studioBuckets,
+			Buckets: studioBuckets,
 		})
-
-		if planStatus != nil && planStatus.Subscription != nil && planStatus.Subscription.ExpiredAt != "" {
-			if sec, err := strconv.ParseInt(planStatus.Subscription.ExpiredAt, 10, 64); err == nil && sec > 0 {
-				expStr := time.Unix(sec, 0).Format("2006-01-02 15:04")
-				resp.Summary = append(resp.Summary, pluginapi.QuotaMetric{
-					Key:    "plan_expiry",
-					Label:  "Plus 有效期至 " + expStr,
-					Value:  100,
-					Unit:   "%",
-					Format: "number",
-				})
-			}
-		}
 
 		return resp, nil
 	}
