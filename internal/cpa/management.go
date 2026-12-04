@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -219,32 +217,13 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 				defer cancel()
 				client := stepstudio.NewClient(p.config.BaseURL, firstTok, firstWebID, nil)
 				rateLimit, _ := client.QueryRateLimit(mCtx)
-				platformPlan, _ := client.QueryStepPlanRateLimit(mCtx)
-				accountBal, _ := client.QueryAccountBalance(mCtx)
 
 				freeRate := 1.0
 				if rateLimit != nil {
 					freeRate = rateLimit.FreeRate
 				}
-				planResidualPct := 0.0
-				if platformPlan != nil && platformPlan.PlanCreditRateLimit != nil {
-					planResidualPct = math.Round(platformPlan.PlanCreditRateLimit.SubscriptionCreditLeftRate*10000) / 100
-				}
-				balanceYuan := 0.0
-				costTotalYuan := 0.0
-				if accountBal != nil {
-					if bVal, err := strconv.ParseFloat(accountBal.Balance, 64); err == nil {
-						balanceYuan = bVal / 100.0
-					}
-					if cVal, err := strconv.ParseFloat(accountBal.CostTotal, 64); err == nil {
-						costTotalYuan = cVal / 100.0
-					}
-				}
 				quotaData = map[string]any{
-					"free_rate":             freeRate,
-					"plan_residual_percent": planResidualPct,
-					"balance":               balanceYuan,
-					"cost_total":            costTotalYuan,
+					"free_rate": freeRate,
 				}
 			}
 		}

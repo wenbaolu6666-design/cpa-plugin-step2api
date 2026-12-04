@@ -266,7 +266,7 @@ function render() {
     ["缓存命中", fmtNum(summary.cached_tokens), ""],
     ["错误", fmtNum(summary.errors), "次"],
     
-    ["Plus 套餐月池", quota.plan_residual_percent != null ? quota.plan_residual_percent : "—", "%"], ["Studio 免费额度", quota.free_rate != null ? (quota.free_rate * 100).toFixed(1) : "—", "%"], ["现金余额", quota.balance != null ? "¥" + quota.balance.toFixed(2) : "—", ""], ["累计消费", quota.cost_total != null ? "¥" + quota.cost_total.toFixed(2) : "—", ""],
+    ["Studio 免费额度", quota.free_rate != null ? (quota.free_rate * 100).toFixed(1) : "—", "%"],
   ].map(([k, v, u]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}<small>${u}</small></div></div>`).join("");
 
   $("accounts").innerHTML = accounts.length ? accounts.map(a => {

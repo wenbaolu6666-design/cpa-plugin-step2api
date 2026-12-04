@@ -115,8 +115,6 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 	}
 
 	planStatus, _ := client.GetStepPlanStatus(fetchCtx)
-	platformPlan, _ := client.QueryStepPlanRateLimit(fetchCtx)
-	accountBalance, _ := client.QueryAccountBalance(fetchCtx)
 
 	// If rateLimit successfully fetched:
 	if errRate == nil && rateLimit != nil {
@@ -136,7 +134,7 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 			},
 		}
 
-		// --- Group 1: AI Studio (网页会话) ---
+		// 仅展示 AI Studio（网页会话）自身额度；开放平台 / Step Plan 额度已由独立插件负责展示
 		var studioBuckets []pluginapi.QuotaBucket
 		now := time.Now()
 		nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, now.Location())
@@ -185,70 +183,6 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 			DisplayName: "AI Studio (网页会话)",
 			Buckets:     studioBuckets,
 		})
-
-		// --- Group 2: 开放平台 (API / Step Plan) ---
-		var platformBuckets []pluginapi.QuotaBucket
-		if platformPlan != nil && platformPlan.PlanCreditRateLimit != nil {
-			pRate := platformPlan.PlanCreditRateLimit
-			remFraction := pRate.SubscriptionCreditLeftRate
-
-			nextResetStr := ""
-			if pRate.SubscriptionCreditResetTime != "" && pRate.SubscriptionCreditResetTime != "0" {
-				if sec, err := strconv.ParseInt(pRate.SubscriptionCreditResetTime, 10, 64); err == nil && sec > 0 {
-					nextResetStr = time.Unix(sec, 0).Format(time.RFC3339)
-				}
-			}
-
-			desc := "月度额度"
-			if len(pRate.CreditBuckets) > 0 {
-				b := pRate.CreditBuckets[0]
-				tot, _ := strconv.ParseFloat(b.CreditTotal, 64)
-				res, _ := strconv.ParseFloat(b.CreditResidual, 64)
-				expStr := ""
-				if b.ExpireAt != "" && b.ExpireAt != "0" {
-					if sec, err := strconv.ParseInt(b.ExpireAt, 10, 64); err == nil && sec > 0 {
-						expStr = " · 周期至 " + time.Unix(sec, 0).Format("2006-01-02")
-					}
-				}
-				desc = fmt.Sprintf("剩余 %.2f 亿 / %.2f 亿 Credits%s", res/1e8, tot/1e8, expStr)
-			}
-
-			platformBuckets = append(platformBuckets, pluginapi.QuotaBucket{
-				Window:            "Plus 套餐月池",
-				RemainingFraction: remFraction,
-				ResetTime:         nextResetStr,
-				Description:       desc,
-			})
-		}
-
-		if len(platformBuckets) > 0 {
-			resp.Groups = append(resp.Groups, pluginapi.QuotaGroup{
-				DisplayName: "开放平台 (API / Step Plan)",
-				Buckets:     platformBuckets,
-			})
-		}
-
-		// --- Summary 指标与资产 ---
-		if accountBalance != nil {
-			if bVal, err := strconv.ParseFloat(accountBalance.Balance, 64); err == nil {
-				resp.Summary = append(resp.Summary, pluginapi.QuotaMetric{
-					Key:      "platform_balance",
-					Label:    "开放平台现金余额",
-					Value:    bVal / 100.0,
-					Format:   "currency",
-					Currency: "CNY",
-				})
-			}
-			if cVal, err := strconv.ParseFloat(accountBalance.CostTotal, 64); err == nil {
-				resp.Summary = append(resp.Summary, pluginapi.QuotaMetric{
-					Key:      "cost_total",
-					Label:    "累计消费",
-					Value:    cVal / 100.0,
-					Format:   "currency",
-					Currency: "CNY",
-				})
-			}
-		}
 
 		if planStatus != nil && planStatus.Subscription != nil && planStatus.Subscription.ExpiredAt != "" {
 			if sec, err := strconv.ParseInt(planStatus.Subscription.ExpiredAt, 10, 64); err == nil && sec > 0 {
