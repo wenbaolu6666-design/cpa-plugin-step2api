@@ -116,20 +116,24 @@ func (p *Plugin) handleModelStatic(raw []byte) (any, error) {
 	globalRules := getGlobalExcludedRules(req.Host.ExcludedModels)
 	accounts := loadLocalAccounts()
 
-	if len(accounts) > 0 {
-		allDisabled := true
-		for _, acc := range accounts {
-			if !acc.Disabled {
-				allDisabled = false
-				break
-			}
+	if len(accounts) == 0 {
+		return pluginapi.ModelResponse{
+			Provider: ProviderID,
+			Models:   []pluginapi.ModelInfo{},
+		}, nil
+	}
+	allDisabled := true
+	for _, acc := range accounts {
+		if !acc.Disabled {
+			allDisabled = false
+			break
 		}
-		if allDisabled {
-			return pluginapi.ModelResponse{
-				Provider: ProviderID,
-				Models:   []pluginapi.ModelInfo{},
-			}, nil
-		}
+	}
+	if allDisabled {
+		return pluginapi.ModelResponse{
+			Provider: ProviderID,
+			Models:   []pluginapi.ModelInfo{},
+		}, nil
 	}
 
 	rawModels := aliasCatalogModels()

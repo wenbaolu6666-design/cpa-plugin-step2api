@@ -2,11 +2,39 @@ package cpa
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginabi"
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginapi"
 )
+
+func TestStaticModelsAreEmptyWithoutCredentials(test *testing.T) {
+	root := test.TempDir()
+	workDir := filepath.Join(root, "work")
+	oauthDir := filepath.Join(root, "oauth")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		test.Fatalf("create work dir: %v", err)
+	}
+	if err := os.MkdirAll(oauthDir, 0o755); err != nil {
+		test.Fatalf("create oauth dir: %v", err)
+	}
+	test.Chdir(workDir)
+
+	plugin := NewPlugin(nil)
+	result, err := plugin.HandleMethod(pluginabi.MethodModelStatic, nil)
+	if err != nil {
+		test.Fatalf("static models: %v", err)
+	}
+	response, ok := result.(pluginapi.ModelResponse)
+	if !ok {
+		test.Fatalf("expected ModelResponse, got %T", result)
+	}
+	if len(response.Models) != 0 {
+		test.Fatalf("models without credentials must be empty, got %d", len(response.Models))
+	}
+}
 
 func TestModelExclusionGlobal(t *testing.T) {
 	p := NewPlugin(nil)
