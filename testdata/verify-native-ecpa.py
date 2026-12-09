@@ -82,7 +82,7 @@ class StudioStub(BaseHTTPRequestHandler):
             self.end_headers()
             for event, data in events:
                 if delayed_tool and event == "final" and data["usage"]["tokens_in"] != 0:
-                    time.sleep(5)
+                    time.sleep(22)
                 self.wfile.write(b"data: " + json.dumps({"type": event, "data": data}).encode() + b"\n\n")
                 self.wfile.flush()
         else:
@@ -256,7 +256,7 @@ plugins:
                     "stream": True, "reasoning": {"effort": "xhigh"}, "service_tier": "priority",
                     "tools": [{"type": "function", **payload["tools"][0]["function"]}],
                 }).encode())
-                with urlopen(tool_request, timeout=15) as response:
+                with urlopen(tool_request, timeout=35) as response:
                     tool_frames = [
                         json.loads(line[6:]) for line in response.read().decode().splitlines()
                         if line.startswith("data: {")
@@ -271,7 +271,7 @@ plugins:
                 tool_usage = wait_for("CPA usage queue record for tool call", find_stream_usage, timeout=8)["tokens"]
                 assert (tool_usage["input_tokens"], tool_usage["output_tokens"], tool_usage["total_tokens"]) == (41, 8, 49), tool_usage
                 assert (tool_usage.get("cached_tokens") or tool_usage.get("cache_read_tokens")) == 9, tool_usage
-                print("PASS: Codex-style tool call records 41 input, 8 output, 9 cached and 49 total tokens after the old four-second cutoff", flush=True)
+                print("PASS: Codex-style tool call records 41 input, 8 output, 9 cached and 49 total tokens after the old twenty-second cutoff", flush=True)
 
 
             except Exception:

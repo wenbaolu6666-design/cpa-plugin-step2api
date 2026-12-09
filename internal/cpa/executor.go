@@ -159,11 +159,8 @@ func applyModelEffortHint(extracted *translator.ExtractedRequest, effortHint str
 	}
 }
 
-// A tool call is sent as soon as its arguments are complete. Its terminal
-// frame can wait for Studio's usage without forwarding the server's own
-// post-tool text to the client.
-const toolTurnUsageWait = 20 * time.Second
-
+// drainForUsage keeps the server-side continuation private while waiting for
+// authoritative counts. Client tool arguments have already been relayed.
 func drainForUsage(eventsCh <-chan stepstudio.StudioEvent, budget time.Duration) (*stepstudio.UsageInfo, string) {
 	var lastUsage *stepstudio.UsageInfo
 	timer := time.NewTimer(budget)
@@ -711,15 +708,17 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 				_ = p.emitStreamChunk(streamID, chunk)
 			}
 			if trans.CutDue() {
+				drainDeadline := time.Now().Add(p.drainTimeout())
 				usage := trans.ObservedUsage()
 				if !usage.HasTokenCounts() {
-					var end string
 					started := time.Now()
-					usage, end = drainForUsage(eventsCh, min(toolTurnUsageWait, p.drainTimeout()))
+					var end string
+					usage, end = drainForUsage(eventsCh, time.Until(drainDeadline))
 					if !usage.HasTokenCounts() {
 						_, _ = p.callHost(pluginabi.MethodHostLog, map[string]any{
-							"level": "warn", "message": "Step2API tool turn completed without Studio token usage",
-							"fields": map[string]any{"model": cleanModel, "reason": trans.CutReason(), "usage_wait_end": end, "usage_wait_ms": time.Since(started).Milliseconds()},
+							"level":   "warn",
+							"message": fmt.Sprintf("Step2API tool turn has no Studio token usage after %s (%d ms)", end, time.Since(started).Milliseconds()),
+							"fields":  map[string]any{"model": cleanModel, "reason": trans.CutReason()},
 						})
 					}
 				}
@@ -728,9 +727,9 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 				}
 				earlyCut = true
 				_ = p.closeStream(streamID, nil)
-				// Keep the local slot until Studio reports done; aborting the
-				// stream early leaves the server-side concurrency slot held.
-				drainStudioStreamQuietly(eventsCh, errCh, cancel, p.drainTimeout())
+				// Hold the slot through Studio's EOF, sharing one drain budget
+				// between accounting and the remaining transport cleanup.
+				drainStudioStreamQuietly(eventsCh, errCh, cancel, time.Until(drainDeadline))
 				return
 			}
 		}
