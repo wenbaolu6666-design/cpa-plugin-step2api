@@ -69,6 +69,11 @@ func (t *StreamTranslator) CutReason() string {
 	return t.cutReason
 }
 
+// ObservedUsage returns usage Studio sent before the tool continuation was cut.
+func (t *StreamTranslator) ObservedUsage() *stepstudio.UsageInfo {
+	return t.messageDeltaUsage
+}
+
 // hasTool reports whether the client declared the named tool. Studio's own
 // agent may call tools that exist only inside the Studio product
 // (document_parser, python, todo, file_write); forwarding those to a client
@@ -608,20 +613,21 @@ func (t *StreamTranslator) TranslateEvent(ev stepstudio.StudioEvent) [][]byte {
 			if data.FinishReason != "" {
 				t.finishReason = data.FinishReason
 			}
-			if data.Usage != nil {
+			if data.Usage.HasTokenCounts() {
 				t.messageDeltaUsage = data.Usage
 			}
 		}
 
-	case stepstudio.EventMessageStop:
-		// Studio follows message_stop with a terminal "final" event that
-		// carries token usage. Wait for it instead of closing the stream now.
-	case stepstudio.EventFinal:
-		var data stepstudio.FinalData
-		_ = json.Unmarshal(ev.Data, &data)
-		out = append(out, t.FinalChunks("", usageMapFrom(data.Usage))...)
-	case stepstudio.EventDone:
-		out = append(out, t.FinalChunks("", nil)...)
+	case stepstudio.EventMessageStop, stepstudio.EventFinal, stepstudio.EventDone:
+		usage := ev.Usage()
+		if usage.HasTokenCounts() {
+			t.messageDeltaUsage = usage
+		}
+		// Prefer Studio's real final counters when they arrive. Some tool turns
+		// put empty usage on an intermediate final before the stream is done.
+		if ev.Type == stepstudio.EventDone || ev.Type == stepstudio.EventFinal && usage.HasTokenCounts() {
+			out = append(out, t.FinalChunks("", nil)...)
+		}
 	}
 
 	return out

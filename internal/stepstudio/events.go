@@ -28,7 +28,9 @@ type StudioEvent struct {
 
 // Usage returns the provider's counters when the event carries them.
 func (e StudioEvent) Usage() *UsageInfo {
-	if e.Type != EventMessageDelta && e.Type != EventFinal {
+	switch e.Type {
+	case EventMessageDelta, EventMessageStop, EventFinal, EventDone:
+	default:
 		return nil
 	}
 	var record struct {
@@ -71,6 +73,11 @@ type UsageInfo struct {
 	TokensIn     FlexInt `json:"tokens_in"`
 	TokensOut    FlexInt `json:"tokens_out"`
 	CachedTokens FlexInt `json:"cached_tokens"`
+}
+
+// HasTokenCounts distinguishes absent or empty usage from actual counters.
+func (u *UsageInfo) HasTokenCounts() bool {
+	return u != nil && (u.TokensIn > 0 || u.TokensOut > 0 || u.CachedTokens > 0)
 }
 
 // FlexInt accepts both JSON numbers and quoted numeric strings. Studio sends

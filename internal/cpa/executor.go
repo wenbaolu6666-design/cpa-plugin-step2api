@@ -159,13 +159,12 @@ func applyModelEffortHint(extracted *translator.ExtractedRequest, effortHint str
 	}
 }
 
-// drainStudioStreamQuietly consumes remaining Studio SSE events in the
-// background until the channel closes (on EventDone) or timeout elapses, then
-// cancels ctx. Aborting the TCP connection before EventDone causes Studio's
-// server to hold the Redis concurrency slot for minutes.
-// drainForUsage discards the remaining Studio turn while waiting for the
-// terminal usage record, so tool-call turns still report token usage.
-func drainForUsage(eventsCh <-chan stepstudio.StudioEvent, budget time.Duration) *stepstudio.UsageInfo {
+// A tool call is sent as soon as its arguments are complete. Its terminal
+// frame can wait for Studio's usage without forwarding the server's own
+// post-tool text to the client.
+const toolTurnUsageWait = 20 * time.Second
+
+func drainForUsage(eventsCh <-chan stepstudio.StudioEvent, budget time.Duration) (*stepstudio.UsageInfo, string) {
 	var lastUsage *stepstudio.UsageInfo
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
@@ -173,19 +172,21 @@ func drainForUsage(eventsCh <-chan stepstudio.StudioEvent, budget time.Duration)
 		select {
 		case ev, ok := <-eventsCh:
 			if !ok {
-				return lastUsage
+				return lastUsage, "closed"
 			}
-			if observed := ev.Usage(); observed != nil {
-				if ev.Type == stepstudio.EventFinal {
-					return observed
+			if observed := ev.Usage(); observed.HasTokenCounts() {
+				if ev.Type != stepstudio.EventMessageDelta {
+					return observed, ev.Type
 				}
 				lastUsage = observed
 			}
 		case <-timer.C:
-			return lastUsage
+			return lastUsage, "deadline"
 		}
 	}
 }
+
+// drainStudioStreamQuietly holds the local slot until Studio releases its turn.
 func drainStudioStreamQuietly(
 	eventsCh <-chan stepstudio.StudioEvent,
 	errCh <-chan error,
@@ -710,7 +711,18 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 				_ = p.emitStreamChunk(streamID, chunk)
 			}
 			if trans.CutDue() {
-				usage := drainForUsage(eventsCh, 4*time.Second)
+				usage := trans.ObservedUsage()
+				if !usage.HasTokenCounts() {
+					var end string
+					started := time.Now()
+					usage, end = drainForUsage(eventsCh, min(toolTurnUsageWait, p.drainTimeout()))
+					if !usage.HasTokenCounts() {
+						_, _ = p.callHost(pluginabi.MethodHostLog, map[string]any{
+							"level": "warn", "message": "Step2API tool turn completed without Studio token usage",
+							"fields": map[string]any{"model": cleanModel, "reason": trans.CutReason(), "usage_wait_end": end, "usage_wait_ms": time.Since(started).Milliseconds()},
+						})
+					}
+				}
 				for _, chunk := range trans.FinalChunks(trans.CutReason(), translator.UsageMap(usage)) {
 					_ = p.emitStreamChunk(streamID, chunk)
 				}

@@ -64,10 +64,27 @@ class StudioStub(BaseHTTPRequestHandler):
                 ("final", {"usage": {"tokens_in": 20, "tokens_out": 4, "cached_tokens": 7}}),
                 ("done", {}),
             ]
-            self.reply(b"".join(
-                b"data: " + json.dumps({"type": event, "data": data}).encode() + b"\n\n"
-                for event, data in events
-            ), "text/event-stream")
+            delayed_tool = "trigger_delayed_fixture_tool" in body["chat"]["content"]
+            if delayed_tool:
+                events = [
+                    ("tool_call_start", {
+                        "block_index": 0, "tool_call_id": "late-fixture-id",
+                        "tool_name": "echo_tool", "arguments_json": "{}",
+                    }),
+                    ("content_block_stop", {"block_index": 0}),
+                    ("text_delta", {"delta": "Studio internal continuation"}),
+                    ("final", {"usage": {"tokens_in": 0, "tokens_out": 0}}),
+                    ("final", {"usage": {"tokens_in": 41, "tokens_out": 8, "cached_tokens": 9}}),
+                    ("done", {}),
+                ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for event, data in events:
+                if delayed_tool and event == "final" and data["usage"]["tokens_in"] != 0:
+                    time.sleep(5)
+                self.wfile.write(b"data: " + json.dumps({"type": event, "data": data}).encode() + b"\n\n")
+                self.wfile.flush()
         else:
             self.send_error(404)
 
@@ -230,6 +247,32 @@ plugins:
                 assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (20, 4, 24), usage
                 assert (usage.get("cached_tokens") or usage.get("cache_read_tokens")) == 7, usage
                 print("PASS: streaming Responses records 20 input, 4 output, 7 cached and 24 total tokens after a late Studio final event", flush=True)
+
+                tool_request = Request(url + "/v1/responses", headers={
+                    "Authorization": "Bearer fixture-api",
+                    "Content-Type": "application/json",
+                }, data=json.dumps({
+                    "model": payload["model"], "input": "trigger_delayed_fixture_tool",
+                    "stream": True, "reasoning": {"effort": "xhigh"}, "service_tier": "priority",
+                    "tools": [{"type": "function", **payload["tools"][0]["function"]}],
+                }).encode())
+                with urlopen(tool_request, timeout=15) as response:
+                    tool_frames = [
+                        json.loads(line[6:]) for line in response.read().decode().splitlines()
+                        if line.startswith("data: {")
+                    ]
+                tool_completed = [frame["response"] for frame in tool_frames if frame.get("type") == "response.completed"]
+                assert len(tool_completed) == 1, [frame.get("type") for frame in tool_frames]
+                assert any(item.get("type") == "function_call" and item.get("name") == "echo_tool"
+                           for item in tool_completed[0]["output"])
+                assert "Studio internal continuation" not in json.dumps(tool_frames)
+                tool_count = tool_completed[0]["usage"]
+                assert (tool_count["input_tokens"], tool_count["output_tokens"], tool_count["total_tokens"]) == (41, 8, 49), tool_count
+                tool_usage = wait_for("CPA usage queue record for tool call", find_stream_usage, timeout=8)["tokens"]
+                assert (tool_usage["input_tokens"], tool_usage["output_tokens"], tool_usage["total_tokens"]) == (41, 8, 49), tool_usage
+                assert (tool_usage.get("cached_tokens") or tool_usage.get("cache_read_tokens")) == 9, tool_usage
+                print("PASS: Codex-style tool call records 41 input, 8 output, 9 cached and 49 total tokens after the old four-second cutoff", flush=True)
+
 
             except Exception:
                 print(log.read_text(errors="replace")[-12000:], file=sys.stderr)

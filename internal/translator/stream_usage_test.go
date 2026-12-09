@@ -56,7 +56,8 @@ func TestUsageFromMessageDeltaSurvivesMissingFinalUsage(t *testing.T) {
 		Type: stepstudio.EventMessageDelta,
 		Data: []byte("{\"finish_reason\":\"stop\",\"usage\":{\"tokens_in\":9,\"tokens_out\":2}}"),
 	})
-	chunks := tr.TranslateEvent(stepstudio.StudioEvent{Type: stepstudio.EventFinal, Data: []byte("{}")})
+	tr.TranslateEvent(stepstudio.StudioEvent{Type: stepstudio.EventFinal, Data: []byte("{}")})
+	chunks := tr.TranslateEvent(stepstudio.StudioEvent{Type: stepstudio.EventDone})
 	if len(chunks) != 1 || !strings.Contains(string(chunks[0]), "\"total_tokens\":11") {
 		t.Fatalf("message_delta usage was discarded: %q", chunks)
 	}
