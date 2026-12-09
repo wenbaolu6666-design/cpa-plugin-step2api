@@ -130,7 +130,7 @@ func BuildPluginStaticModels() []pluginapi.ModelInfo {
 		model := pluginapi.ModelInfo{ID: m.ID, Object: "model", OwnedBy: "stepfun"}
 		if m.SupportsThinking {
 			model.Thinking = &pluginapi.ThinkingSupport{
-				Levels:      append([]string(nil), m.AllowedEfforts...),
+				Levels:      append(append([]string(nil), m.AllowedEfforts...), "max", "ultra"),
 				ZeroAllowed: true,
 			}
 		}

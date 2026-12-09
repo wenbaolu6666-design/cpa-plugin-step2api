@@ -165,23 +165,24 @@ func applyModelEffortHint(extracted *translator.ExtractedRequest, effortHint str
 // server to hold the Redis concurrency slot for minutes.
 // drainForUsage discards the remaining Studio turn while waiting for the
 // terminal usage record, so tool-call turns still report token usage.
-func drainForUsage(eventsCh <-chan stepstudio.StudioEvent, errCh <-chan error, budget time.Duration) *stepstudio.UsageInfo {
+func drainForUsage(eventsCh <-chan stepstudio.StudioEvent, budget time.Duration) *stepstudio.UsageInfo {
+	var lastUsage *stepstudio.UsageInfo
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
 	for {
 		select {
 		case ev, ok := <-eventsCh:
 			if !ok {
-				return nil
+				return lastUsage
 			}
-			if ev.Type == stepstudio.EventFinal {
-				var d stepstudio.FinalData
-				if json.Unmarshal(ev.Data, &d) == nil && d.Usage != nil {
-					return d.Usage
+			if observed := ev.Usage(); observed != nil {
+				if ev.Type == stepstudio.EventFinal {
+					return observed
 				}
+				lastUsage = observed
 			}
 		case <-timer.C:
-			return nil
+			return lastUsage
 		}
 	}
 }
@@ -709,7 +710,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 				_ = p.emitStreamChunk(streamID, chunk)
 			}
 			if trans.CutDue() {
-				usage := drainForUsage(eventsCh, errCh, 4*time.Second)
+				usage := drainForUsage(eventsCh, 4*time.Second)
 				for _, chunk := range trans.FinalChunks(trans.CutReason(), translator.UsageMap(usage)) {
 					_ = p.emitStreamChunk(streamID, chunk)
 				}
@@ -733,7 +734,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 			return
 		}
 		if !trans.SentFinish {
-			for _, chunk := range trans.FinalChunks("stop", nil) {
+			for _, chunk := range trans.FinalChunks("", nil) {
 				_ = p.emitStreamChunk(streamID, chunk)
 			}
 		}
@@ -952,10 +953,9 @@ eventLoop:
 			if _, isTool := nativeToolIndex[d.BlockIndex]; isTool {
 				completedDeclaredTools++
 			}
-		case stepstudio.EventFinal:
-			var d stepstudio.FinalData
-			if err := json.Unmarshal(ev.Data, &d); err == nil {
-				finalUsage = d.Usage
+		case stepstudio.EventMessageDelta, stepstudio.EventFinal:
+			if observed := ev.Usage(); observed != nil {
+				finalUsage = observed
 			}
 		}
 	}

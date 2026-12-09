@@ -34,6 +34,8 @@ type StreamTranslator struct {
 	toolIds            map[int]string
 	dropped            []string
 	cutReason          string
+	finishReason       string
+	messageDeltaUsage  *stepstudio.UsageInfo
 }
 
 func NewStreamTranslator(model string) *StreamTranslator {
@@ -602,11 +604,14 @@ func (t *StreamTranslator) TranslateEvent(ev stepstudio.StudioEvent) [][]byte {
 
 	case stepstudio.EventMessageDelta:
 		var data stepstudio.MessageDeltaData
-		_ = json.Unmarshal(ev.Data, &data)
-		if t.bufferText || t.hasToolCalls {
-			break
+		if json.Unmarshal(ev.Data, &data) == nil {
+			if data.FinishReason != "" {
+				t.finishReason = data.FinishReason
+			}
+			if data.Usage != nil {
+				t.messageDeltaUsage = data.Usage
+			}
 		}
-		out = append(out, t.finishFrame(data.FinishReason, usageMapFrom(data.Usage))...)
 
 	case stepstudio.EventMessageStop:
 		// Studio follows message_stop with a terminal "final" event that
@@ -685,6 +690,12 @@ func (t *StreamTranslator) makeDeltaChunk(delta map[string]any, finishReason *st
 func (t *StreamTranslator) FinalChunks(reason string, usage map[string]any) [][]byte {
 	if t.SentFinish {
 		return nil
+	}
+	if reason == "" {
+		reason = t.finishReason
+	}
+	if usage == nil {
+		usage = usageMapFrom(t.messageDeltaUsage)
 	}
 	var out [][]byte
 	out = append(out, t.flushAllToolBuffers()...)

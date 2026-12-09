@@ -26,6 +26,20 @@ type StudioEvent struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// Usage returns the provider's counters when the event carries them.
+func (e StudioEvent) Usage() *UsageInfo {
+	if e.Type != EventMessageDelta && e.Type != EventFinal {
+		return nil
+	}
+	var record struct {
+		Usage *UsageInfo `json:"usage"`
+	}
+	if err := json.Unmarshal(e.Data, &record); err != nil {
+		return nil
+	}
+	return record.Usage
+}
+
 type MessageStartData struct {
 	MessageID string `json:"message_id"`
 }

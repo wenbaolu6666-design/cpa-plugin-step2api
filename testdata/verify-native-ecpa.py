@@ -58,7 +58,12 @@ class StudioStub(BaseHTTPRequestHandler):
                     }),
                     ("content_block_stop", {"block_index": 0}),
                 ]
-            events += [("final", {"usage": {"tokens_in": 20, "tokens_out": 4}}), ("done", {})]
+            events += [
+                ("message_delta", {"finish_reason": "stop"}),
+                ("message_stop", {}),
+                ("final", {"usage": {"tokens_in": 20, "tokens_out": 4, "cached_tokens": 7}}),
+                ("done", {}),
+            ]
             self.reply(b"".join(
                 b"data: " + json.dumps({"type": event, "data": data}).encode() + b"\n\n"
                 for event, data in events
@@ -111,6 +116,9 @@ access:
     - fixture-api
 oauth:
   auth-dir: {json.dumps(str(auth_dir))}
+observability:
+  usage:
+    usage-statistics-enabled: true
 plugins:
   enabled: true
   dir: plugins
@@ -195,6 +203,34 @@ plugins:
                     return not chat["enable_web_search"] and chat["model"]["config"].get("thinking")
                 wait_for("updated plugin defaults", settings_reloaded, timeout=15)
                 print("PASS: tool calls work by default and search/thinking config and request overrides reach Studio", flush=True)
+
+                response_request = Request(url + "/v1/responses", headers={
+                    "Authorization": "Bearer fixture-api",
+                    "Content-Type": "application/json",
+                }, data=json.dumps({
+                    "model": payload["model"], "input": "test streaming accounting",
+                    "stream": True, "reasoning": {"effort": "max"},
+                }).encode())
+                with urlopen(response_request, timeout=5) as response:
+                    frames = [
+                        json.loads(line[6:]) for line in response.read().decode().splitlines()
+                        if line.startswith("data: {")
+                    ]
+                completed = [frame["response"] for frame in frames if frame.get("type") == "response.completed"]
+                assert len(completed) == 1, [frame.get("type") for frame in frames]
+                assert StudioStub.chats[-1]["model"]["config"]["effort"] == "xhigh"
+                count = completed[0]["usage"]
+                assert (count["input_tokens"], count["output_tokens"], count["total_tokens"]) == (20, 4, 24), count
+
+                def find_stream_usage():
+                    records = request("/v8/management/observability/usage/queue?count=200", management=True)
+                    return next((rec for rec in records if rec.get("endpoint") == "POST /v1/responses"
+                                 and rec.get("provider") == "step2api"), None)
+                usage = wait_for("CPA usage queue record", find_stream_usage, timeout=8)["tokens"]
+                assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (20, 4, 24), usage
+                assert (usage.get("cached_tokens") or usage.get("cache_read_tokens")) == 7, usage
+                print("PASS: streaming Responses records 20 input, 4 output, 7 cached and 24 total tokens after a late Studio final event", flush=True)
+
             except Exception:
                 print(log.read_text(errors="replace")[-12000:], file=sys.stderr)
                 raise
