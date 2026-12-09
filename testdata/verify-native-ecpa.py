@@ -49,11 +49,16 @@ class StudioStub(BaseHTTPRequestHandler):
             self.reply(b'{"conversation":{"conversation_id":"fixture-conversation"}}')
         elif self.path == "/api/stdhttp/v1/studio/stream":
             self.chats.append(body["chat"])
-            events = [
-                ("text_delta", {"delta": "fixture response"}),
-                ("final", {"usage": {"tokens_in": 20, "tokens_out": 4}}),
-                ("done", {}),
-            ]
+            events = [("text_delta", {"delta": "fixture response"})]
+            if "trigger_fixture_tool" in body["chat"]["content"]:
+                events = [
+                    ("tool_call_start", {
+                        "block_index": 0, "tool_call_id": "fixture-id",
+                        "tool_name": "echo_tool", "arguments_json": "{}",
+                    }),
+                    ("content_block_stop", {"block_index": 0}),
+                ]
+            events += [("final", {"usage": {"tokens_in": 20, "tokens_out": 4}}), ("done", {})]
             self.reply(b"".join(
                 b"data: " + json.dumps({"type": event, "data": data}).encode() + b"\n\n"
                 for event, data in events
@@ -175,8 +180,21 @@ plugins:
                 assert "echo_tool" in json.dumps(seen)
                 request("/v1/chat/completions", data={**payload, "web_search": False, "reasoning_effort": "high"})
                 override = StudioStub.chats[-1]
-                assert not override["enable_web_search"] and override["model"]["config"]["thinking"]
-                print("PASS: ordinary tool requests and search/thinking defaults and overrides reach Studio", flush=True)
+                assert not override["enable_web_search"], override["enable_web_search"]
+                assert override["model"]["config"].get("thinking") and override["model"]["config"].get("effort") == "high", override["model"]["config"]
+                tool_output = request("/v1/chat/completions", data={
+                    **payload, "messages": [{"role": "user", "content": "trigger_fixture_tool"}],
+                })
+                tool_calls = tool_output["choices"][0]["message"]["tool_calls"]
+                assert len(tool_calls) == 1 and tool_calls[0]["function"]["name"] == "echo_tool"
+                updated_config = config.read_text().replace("default_thinking: false", "default_thinking: true\n      default_web_search: false")
+                config.write_text(updated_config)
+                def settings_reloaded():
+                    request("/v1/chat/completions", data=payload)
+                    chat = StudioStub.chats[-1]
+                    return not chat["enable_web_search"] and chat["model"]["config"].get("thinking")
+                wait_for("updated plugin defaults", settings_reloaded, timeout=15)
+                print("PASS: tool calls work by default and search/thinking config and request overrides reach Studio", flush=True)
             except Exception:
                 print(log.read_text(errors="replace")[-12000:], file=sys.stderr)
                 raise

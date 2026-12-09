@@ -127,11 +127,14 @@ func CleanModelName(modelName string) string {
 func BuildPluginStaticModels() []pluginapi.ModelInfo {
 	var list []pluginapi.ModelInfo
 	for _, m := range SupportedModels {
-		list = append(list, pluginapi.ModelInfo{
-			ID:      m.ID,
-			Object:  "model",
-			OwnedBy: "stepfun",
-		})
+		model := pluginapi.ModelInfo{ID: m.ID, Object: "model", OwnedBy: "stepfun"}
+		if m.SupportsThinking {
+			model.Thinking = &pluginapi.ThinkingSupport{
+				Levels:      append([]string(nil), m.AllowedEfforts...),
+				ZeroAllowed: true,
+			}
+		}
+		list = append(list, model)
 	}
 	return list
 }
