@@ -154,7 +154,7 @@ func (c *Client) ListModels(ctx context.Context, mode Mode) ([]ModelInfo, error)
 	if mode == Playground {
 		result.Models = result.Chat.Models
 	}
-	if len(result.Models) == 0 {
+	if result.Models == nil {
 		return nil, fmt.Errorf("Studio returned no %s models", mode)
 	}
 	return convertCatalog(result.Models, mode), nil

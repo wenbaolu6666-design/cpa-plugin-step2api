@@ -59,7 +59,7 @@
 | --- | --- | --- |
 | 上游请求 | Studio 对话流 | 创建独立 Studio 工作区和会话，启动任务并订阅事件 |
 | 可调思考参数 | 思考开关和 `reasoning_effort` | 工作区请求接受 `model.config.thinking` 和 `effort` |
-| 采样参数 | `temperature` 0–1，默认 1；`top_p` 0–1，默认 0.95；`max_tokens` 1–64000，默认 64000；`frequency_penalty` 0–2，默认 0 | Studio 工作区请求只有思考配置。插件会提示显式传入的不兼容采样参数 |
+| 采样参数 | `temperature` 0–1，默认 1。`top_p` 0–1，默认 0.95。`max_tokens` 1–64000，默认 64000。`frequency_penalty` 0–2，默认 0 | Studio 工作区请求只有思考配置。插件会提示显式传入的不兼容采样参数 |
 | 联网 | 插件默认开启，可由请求的 `web_search` 覆盖 | 由 Studio 工作区决定可用的内置工具 |
 | 工具 | 支持客户端声明的 `tools` | Studio 执行工作区内置工具，API 返回文本、思考和用量 |
 | 附件 | 支持目录标记为多模态的模型接收图片 | 支持目录标记为多模态的模型。图片上传到独立工作区后由任务引用，最多 8 张 |

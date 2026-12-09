@@ -57,7 +57,7 @@ class StudioStub(BaseHTTPRequestHandler):
             ("final", {"usage": {"tokens_in": 81, "tokens_out": 12, "cached_tokens": 42}}),
             ("done", {}),
         ]
-        self.reply(b"".join(b"data: " + json.dumps({"type": kind, "data": value}).encode() + b"\\n\\n"
+        self.reply(b"".join(b"data: " + json.dumps({"type": kind, "data": value}).encode() + b"\n\n"
                             for kind, value in events), "text/event-stream")
 
     def log_message(self, *args):
@@ -70,7 +70,13 @@ class StudioStub(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/api/stdhttp/v1/studio/workspaces/100/files":
+            assert self.headers.get("Content-Type", "").startswith("multipart/form-data; boundary=")
+            assert b'name="file"' in raw and b"image/png" in raw and b"PNG" in raw
+            self.reply(b'{"data":{"file":{"path":"uploads/fixture.png","name":"fixture.png"}}}')
+            return
+        body = json.loads(raw or b"{}")
         if self.path.endswith("/RefreshToken"):
             self.refreshes.append((self.headers.get("Oasis-Webid"), self.headers.get("Cookie")))
             self.reply(json.dumps({"token": self.updated_token}).encode())
@@ -261,11 +267,29 @@ plugins:
                                  {"role": "user", "content": "exercise native workspace"}],
                 }
                 out_task = request("/v1/chat/completions", data=task)
-                assert out_task["choices"][0]["message"]["content"] == "workspace fixture"
+                assert out_task["choices"][0]["message"]["content"] == "workspace fixture", out_task
                 assert not out_task["choices"][0]["message"].get("tool_calls")
                 assert out_task["usage"]["total_tokens"] == 93
                 assert "task instruction" in StudioStub.tasks[-1]["text"]
                 assert StudioStub.tasks[-1]["model"] == {"modelId": "step-5", "config": {"thinking": True, "effort": "max"}}
+                image_data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMBAAZ/J6sAAAAASUVORK5CYII="
+                task_stream = Request(url + "/v1/responses", headers={
+                    "Authorization": "Bearer fixture-api", "Content-Type": "application/json",
+                }, data=json.dumps({
+                    "model": task["model"], "stream": True, "reasoning": {"effort": "max"},
+                    "input": [{"role": "user", "content": [
+                        {"type": "input_text", "text": "inspect the workspace attachment"},
+                        {"type": "input_image", "image_url": image_data}
+                    ]}],
+                }).encode())
+                with urlopen(task_stream, timeout=15) as response:
+                    task_frames = [json.loads(line[6:]) for line in response.read().decode().splitlines() if line.startswith("data: {")]
+                task_completed = [frame["response"] for frame in task_frames if frame.get("type") == "response.completed"]
+                assert len(task_completed) == 1 and task_completed[0]["usage"]["total_tokens"] == 93, task_frames
+                assert "remote_bash" not in json.dumps(task_frames)
+                assert StudioStub.tasks[-1]["filePaths"] == ["uploads/fixture.png"]
+                request("/v8/management/observability/usage/queue?count=200", management=True)
+
                 try:
                     request("/v1/chat/completions", data={**task, "temperature": 0})
                     raise AssertionError("Task accepted a Playground sampling control")
@@ -323,7 +347,8 @@ plugins:
                 def find_stream_usage():
                     records = request("/v8/management/observability/usage/queue?count=200", management=True)
                     return next((rec for rec in records if rec.get("endpoint") == "POST /v1/responses"
-                                 and rec.get("provider") == "step2api"), None)
+                                 and rec.get("provider") == "step2api"
+                                 and rec.get("tokens", {}).get("total_tokens") != 93), None)
                 usage = wait_for("CPA usage queue record", find_stream_usage, timeout=8)["tokens"]
                 assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (20, 4, 24), usage
                 assert (usage.get("cached_tokens") or usage.get("cache_read_tokens")) == 7, usage

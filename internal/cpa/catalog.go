@@ -56,7 +56,7 @@ func (p *Plugin) catalogModels(token, webID string) []stepstudio.ModelInfo {
 		}
 		for range studioModes {
 			item := <-results
-			if len(item.models) > 0 {
+			if item.models != nil {
 				catalog.modes[item.mode] = item.models
 			}
 		}
