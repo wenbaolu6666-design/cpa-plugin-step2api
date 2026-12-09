@@ -66,15 +66,16 @@ type ExtractedRequest struct {
 	EnableWebSearch  bool
 }
 
-func ParseOpenAIRequest(payload []byte, defaultThinking bool, defaultEffort string) (*ExtractedRequest, error) {
+func ParseOpenAIRequest(payload []byte, defaultThinking bool, defaultEffort string, defaultWebSearch bool) (*ExtractedRequest, error) {
 	parsed := gjson.ParseBytes(payload)
 
 	req := &ExtractedRequest{
-		Model:       parsed.Get("model").String(),
-		Thinking:    defaultThinking,
-		Effort:      defaultEffort,
-		Temperature: 0.7,
-		MaxTokens:   20000,
+		Model:           parsed.Get("model").String(),
+		Thinking:        defaultThinking,
+		Effort:          defaultEffort,
+		Temperature:     0.7,
+		MaxTokens:       20000,
+		EnableWebSearch: defaultWebSearch,
 	}
 
 	if t := parsed.Get("temperature"); t.Exists() {
@@ -110,7 +111,7 @@ func ParseOpenAIRequest(payload []byte, defaultThinking bool, defaultEffort stri
 	if ws := parsed.Get("web_search"); ws.Exists() {
 		req.EnableWebSearch = ws.Bool()
 	} else if ews := parsed.Get("enable_web_search"); ews.Exists() {
-		req.EnableWebSearch = ws.Bool()
+		req.EnableWebSearch = ews.Bool()
 	}
 
 	var systemParts []string

@@ -318,6 +318,9 @@ func clampExtractedForStudio(cleanModel string, extracted *translator.ExtractedR
 		if info.MaxTokens > 0 {
 			limit = info.MaxTokens
 		}
+		if !info.SupportsWebSearch {
+			extracted.EnableWebSearch = false
+		}
 		if !info.SupportsThinking {
 			extracted.Thinking = false
 			extracted.Effort = ""
@@ -433,27 +436,30 @@ func (p *Plugin) extractCredentialsWithSource(storageJSON []byte, metadata map[s
 		}
 	}
 	oauthDir := resolveOAuthDir()
-	if files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json")); err == nil && len(files) > 0 {
+	if files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json")); err == nil {
 		for _, f := range files {
 			data, errRead := os.ReadFile(f)
 			if errRead != nil {
 				continue
 			}
 			var item AuthFilePayload
-			if json.Unmarshal(data, &item) != nil {
+			if json.Unmarshal(data, &item) != nil || item.Disabled {
 				continue
 			}
-			if (accID != "" && item.AccountID == accID) || (webID != "" && item.WebID == webID) || authFile == "" {
-				if authFile == "" || (accID != "" && item.AccountID == accID) {
-					authFile = f
-				}
-				if token == "" && item.OasisToken != "" {
-					token = strings.TrimSpace(item.OasisToken)
-				}
-				if webID == "" && item.WebID != "" {
-					webID = strings.TrimSpace(item.WebID)
-				}
+			switch {
+			case accID != "" && item.AccountID != accID:
+				continue
+			case accID == "" && webID != "" && item.WebID != webID:
+				continue
 			}
+			authFile = f
+			if token == "" || hasLaterAccessExpiry(item.OasisToken, token) {
+				token = strings.TrimSpace(item.OasisToken)
+			}
+			if webID == "" {
+				webID = strings.TrimSpace(item.WebID)
+			}
+			break
 		}
 	}
 	if webID == "" && token != "" {
@@ -467,7 +473,7 @@ func (p *Plugin) extractCredentialsWithSource(storageJSON []byte, metadata map[s
 		p.tokenCacheMu.RLock()
 		cached := p.tokenCache[cacheKey]
 		p.tokenCacheMu.RUnlock()
-		if cached != "" {
+		if token == "" || hasLaterAccessExpiry(cached, token) {
 			token = cached
 		}
 	}
@@ -494,16 +500,6 @@ func (p *Plugin) rememberFreshToken(prevToken, newToken, webID, authFile string)
 	if authFile != "" {
 		p.saveTokenToDisk(authFile, newToken, webID)
 	}
-}
-
-func (p *Plugin) extractCredentials(storageJSON []byte, metadata map[string]any) (token, webID string) {
-	token, webID, _ = p.extractCredentialsWithSource(storageJSON, metadata)
-	return token, webID
-}
-
-func (p *Plugin) extractToken(storageJSON []byte, metadata map[string]any) string {
-	tok, _ := p.extractCredentials(storageJSON, metadata)
-	return tok
 }
 
 func uploadTurnImages(ctx context.Context, client *stepstudio.Client, refs []translator.ImageRef) ([]string, error) {
@@ -629,8 +625,9 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 		return nil, pluginabi.NewError("unauthorized", "no StepFun Oasis-Token found in credentials", http.StatusUnauthorized)
 	}
 
-	cleanModel, effortSuffix := splitModelAndEffortSuffix(CleanModelName(req.Model, p.Config().ModelPrefix))
-	extracted, err := translator.ParseOpenAIRequest(req.Payload, p.Config().DefaultThinking, p.Config().DefaultEffort)
+	cfg := p.Config()
+	cleanModel, effortSuffix := splitModelAndEffortSuffix(CleanModelName(req.Model, cfg.ModelPrefix))
+	extracted, err := translator.ParseOpenAIRequest(req.Payload, cfg.DefaultThinking, cfg.DefaultEffort, cfg.DefaultWebSearch)
 	if err != nil {
 		return nil, fmt.Errorf("parse request payload: %w", err)
 	}
@@ -764,8 +761,9 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 		return nil, pluginabi.NewError("unauthorized", "no StepFun Oasis-Token found in credentials", http.StatusUnauthorized)
 	}
 
-	cleanModel, effortSuffix := splitModelAndEffortSuffix(CleanModelName(req.Model, p.Config().ModelPrefix))
-	extracted, err := translator.ParseOpenAIRequest(req.Payload, p.Config().DefaultThinking, p.Config().DefaultEffort)
+	cfg := p.Config()
+	cleanModel, effortSuffix := splitModelAndEffortSuffix(CleanModelName(req.Model, cfg.ModelPrefix))
+	extracted, err := translator.ParseOpenAIRequest(req.Payload, cfg.DefaultThinking, cfg.DefaultEffort, cfg.DefaultWebSearch)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,153 @@
+package cpa
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginapi"
+	"github.com/WenPaul/cpa-plugin-step2api/internal/stepstudio"
+)
+
+func fixtureOasis(accessExpiry, refreshExpiry time.Time) string {
+	jwt := func(expires time.Time) string {
+		return "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(
+			[]byte(fmt.Sprintf("{\"exp\":%d}", expires.Unix()))) + ".test"
+	}
+	return stepstudio.CombineToken(jwt(accessExpiry), jwt(refreshExpiry))
+}
+
+func TestLegacyCredentialSchedulesAndRenewsWhenIdle(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	token := fixtureOasis(now.Add(20*time.Minute), now.Add(24*time.Hour))
+	nextToken := fixtureOasis(now.Add(40*time.Minute), now.Add(48*time.Hour))
+	p := NewPlugin(nil)
+	t.Cleanup(p.cancel)
+	studio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != stepstudio.PassportRefresh || r.Method != http.MethodPost || r.Header.Get("oasis-webid") != "known-web" {
+			t.Error("refresh request used the wrong endpoint or web identity")
+			http.Error(w, "invalid fixture request", http.StatusBadRequest)
+			return
+		}
+		if cookie, err := r.Cookie("Oasis-Token"); err != nil || cookie.Value != token {
+			t.Error("refresh request used the wrong credential")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": nextToken})
+	}))
+	defer studio.Close()
+	p.config.BaseURL = studio.URL
+
+	data, err := p.handleAuthParse(mustJSON(t, pluginapi.AuthParseRequest{
+		Provider: ProviderID,
+		FileName: "step2api-preserved.json",
+		RawJSON: mustJSON(t, map[string]any{
+			"type": ProviderID, "account_id": "preserved", "oasis_token": token, "web_id": "known-web",
+			"note": "existing note", "prefix": "custom", "excluded_models": []string{"old-model"},
+		}),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := data.(pluginapi.AuthParseResponse).Auth
+	if auth.FileName != "step2api-preserved.json" || auth.Disabled || auth.Metadata["prefix"] != "custom" {
+		t.Fatal("legacy metadata or filename changed")
+	}
+	want := now.Add(20*time.Minute - authRefreshLeadSeconds*time.Second)
+	if auth.Metadata["refresh_interval_seconds"] != authRefreshLeadSeconds || !auth.NextRefreshAfter.Equal(want) {
+		t.Fatalf("initial schedule = %v, want %v", auth.NextRefreshAfter, want)
+	}
+	refresh, err := p.handleAuthRefresh(mustJSON(t, pluginapi.AuthRefreshRequest{
+		AuthID: auth.ID, AuthProvider: auth.Provider, Metadata: auth.Metadata,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := refresh.(pluginapi.AuthRefreshResponse)
+	want = now.Add(40*time.Minute - authRefreshLeadSeconds*time.Second)
+	if !result.NextRefreshAfter.Equal(want) || result.Auth.Metadata["oasis_token"] != nextToken ||
+		result.Auth.Metadata["note"] != "existing note" {
+		t.Fatal("renewal did not preserve metadata, rotate the token, and schedule the next refresh")
+	}
+	auth = stepAuthData(AuthFilePayload{OasisToken: token, Disabled: true}, "", nil)
+	if !auth.NextRefreshAfter.IsZero() || auth.Metadata["refresh_interval_seconds"] != nil {
+		t.Fatal("disabled credentials must not get scheduled")
+	}
+}
+
+func TestHostLoginUsesOnlyTheRequestedSessionAndReturnsOneCredential(t *testing.T) {
+	p := NewPlugin(nil)
+	t.Cleanup(p.cancel)
+	first, err := p.handleAuthLoginStart(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.handleAuthLoginStart(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, current := first.(pluginapi.AuthLoginStartResponse), second.(pluginapi.AuthLoginStartResponse)
+	link, err := url.Parse(current.URL)
+	if err != nil || link.Hostname() != "127.0.0.1" || strings.Contains(current.URL, "/accounts") {
+		t.Fatalf("invalid host login URL: %s", current.URL)
+	}
+	resp, err := http.Get("http://" + link.Host + "/login/invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("wrong state returned HTTP %d", resp.StatusCode)
+	}
+	dir := t.TempDir()
+	poll := func(state string) pluginapi.AuthLoginPollResponse {
+		t.Helper()
+		value, pollErr := p.handleAuthLoginPoll(mustJSON(t, pluginapi.AuthLoginPollRequest{
+			State: state, Host: pluginapi.HostConfigSummary{AuthDir: dir},
+		}))
+		if pollErr != nil {
+			t.Fatal(pollErr)
+		}
+		return value.(pluginapi.AuthLoginPollResponse)
+	}
+	if poll(prior.State).Status != pluginapi.AuthLoginStatusError || poll(current.State).Status != pluginapi.AuthLoginStatusPending {
+		t.Fatal("replaced or unstarted authorization reported the wrong status")
+	}
+	account := AuthFilePayload{AccountID: "test-credential", OasisToken: "access...refresh", WebID: "test-web"}
+	p.browserLogin = &BrowserLoginSession{ID: current.State, Status: browserLoginSuccess, Account: &account}
+	result := poll(current.State)
+	if result.Status != pluginapi.AuthLoginStatusSuccess || len(result.Auths) != 0 ||
+		result.Auth.FileName != "step2api-test-credential.json" || result.Auth.Metadata["web_id"] != "test-web" {
+		t.Fatal("successful authorization did not return exactly one host credential")
+	}
+	if _, err := os.Stat(filepath.Join(dir, result.Auth.FileName)); !os.IsNotExist(err) {
+		t.Fatalf("plugin persisted the account before the host: %v", err)
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestConfigAllowsDefaultSearchAndThinkingOverrides(t *testing.T) {
+	cfg, err := ParsePluginConfig([]byte("plugins:\n  configs:\n    step2api:\n      default_thinking: false\n"))
+	if err != nil || cfg.DefaultThinking || !cfg.DefaultWebSearch || cfg.BaseURL == "" {
+		t.Fatalf("thinking override or inherited defaults lost: %#v (%v)", cfg, err)
+	}
+	cfg, err = ParsePluginConfig([]byte("plugins:\n  configs:\n    step2api:\n      default_web_search: false\n"))
+	if err != nil || cfg.DefaultWebSearch || !cfg.DefaultThinking {
+		t.Fatalf("search override or inherited thinking lost: %#v (%v)", cfg, err)
+	}
+}

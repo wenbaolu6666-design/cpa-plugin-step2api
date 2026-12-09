@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -37,41 +36,7 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 		_ = json.Unmarshal(raw, &req)
 	}
 
-	token := p.extractToken(req.StorageJSON, req.Metadata)
-	webID := ""
-	if req.Metadata != nil {
-		if w, ok := req.Metadata["web_id"].(string); ok {
-			webID = strings.TrimSpace(w)
-		}
-	}
-
-	oauthDir := resolveOAuthDir()
-	accountFile := ""
-	if req.AuthID != "" {
-		target := filepath.Join(oauthDir, "step2api-"+req.AuthID+".json")
-		if _, err := os.Stat(target); err == nil {
-			accountFile = target
-		}
-	}
-	if accountFile == "" {
-		if files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json")); err == nil && len(files) > 0 {
-			accountFile = files[len(files)-1]
-		}
-	}
-
-	if accountFile != "" {
-		if data, err := os.ReadFile(accountFile); err == nil {
-			var payload AuthFilePayload
-			if err := json.Unmarshal(data, &payload); err == nil {
-				if token == "" && payload.OasisToken != "" {
-					token = payload.OasisToken
-				}
-				if webID == "" && payload.WebID != "" {
-					webID = payload.WebID
-				}
-			}
-		}
-	}
+	token, webID, accountFile := p.extractCredentialsWithSource(req.StorageJSON, req.Metadata)
 
 	if token == "" {
 		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("no Oasis-Token found for credential %s", req.AuthID)
@@ -270,12 +235,16 @@ func (p *Plugin) saveTokenToDisk(fpath, token, webID string) {
 	if err := json.Unmarshal(data, &rawMap); err != nil || rawMap == nil {
 		return
 	}
+	previous, _ := rawMap["oasis_token"].(string)
+	if previous != "" && !hasLaterAccessExpiry(token, previous) {
+		return
+	}
 	rawMap["oasis_token"] = token
 	if webID != "" {
 		rawMap["web_id"] = webID
 	}
 	rawMap["updated_at"] = time.Now().Format(time.RFC3339)
 	if updated, errM := json.MarshalIndent(rawMap, "", "  "); errM == nil {
-		_ = os.WriteFile(fpath, updated, 0644)
+		_ = os.WriteFile(fpath, updated, 0600)
 	}
 }

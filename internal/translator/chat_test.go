@@ -16,7 +16,7 @@ func TestParseOpenAIRequest(t *testing.T) {
 		"reasoning_effort": "high"
 	}`)
 
-	req, err := ParseOpenAIRequest(payload, true, "medium")
+	req, err := ParseOpenAIRequest(payload, true, "medium", false)
 	if err != nil {
 		t.Fatalf("ParseOpenAIRequest failed: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestParseOpenAIRequestExtractsLastUserImage(t *testing.T) {
 		]
 	}`)
 
-	req, err := ParseOpenAIRequest(payload, true, "medium")
+	req, err := ParseOpenAIRequest(payload, true, "medium", false)
 	if err != nil {
 		t.Fatalf("ParseOpenAIRequest failed: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestParseOpenAIRequestExtractsLeadingDeveloperRoleAndMapsMaxEffort(t *testi
 		"tools": [{"type": "function", "function": {"name": "exec_command"}}]
 	}`)
 
-	req, err := ParseOpenAIRequest(payload, true, "medium")
+	req, err := ParseOpenAIRequest(payload, true, "medium", false)
 	if err != nil {
 		t.Fatalf("ParseOpenAIRequest failed: %v", err)
 	}

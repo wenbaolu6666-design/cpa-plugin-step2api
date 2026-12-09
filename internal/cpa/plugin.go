@@ -13,13 +13,6 @@ import (
 
 type HostCallFunc func(method string, payload []byte) ([]byte, error)
 
-type loginSessionState struct {
-	CreatedAt time.Time
-	StateID   string
-	Done      bool
-	Account   *AuthFilePayload
-}
-
 type rpcRegistration struct {
 	SchemaVersion uint32             `json:"schema_version"`
 	Metadata      pluginapi.Metadata `json:"metadata"`
@@ -48,7 +41,7 @@ type Plugin struct {
 	config       PluginConfig
 	hostCall     HostCallFunc
 	loginStateMu sync.Mutex
-	loginStates  map[string]*loginSessionState
+	authLogin    *authLoginSession
 	blockedMu    sync.RWMutex
 	blockedUntil map[string]time.Time
 	tokenCacheMu sync.RWMutex
@@ -69,7 +62,6 @@ func NewPlugin(hostCall HostCallFunc) *Plugin {
 		cancel:       cancel,
 		hostCall:     hostCall,
 		config:       DefaultPluginConfig(),
-		loginStates:  make(map[string]*loginSessionState),
 		blockedUntil: make(map[string]time.Time),
 		tokenCache:   make(map[string]string),
 	}
@@ -180,11 +172,46 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 					Description: "StepFun AI Studio base URL",
 				},
 				{
+					Name:        "default_web_search",
+					Type:        pluginapi.ConfigFieldTypeBoolean,
+					Default:     true,
+					Description: "默认允许联网搜索。请求可通过 web_search 覆盖。",
+				},
+				{
+					Name:        "default_thinking",
+					Type:        pluginapi.ConfigFieldTypeBoolean,
+					Default:     true,
+					Description: "默认开启思考。请求可通过 reasoning_effort 覆盖。",
+				},
+				{
 					Name:        "default_effort",
 					Type:        pluginapi.ConfigFieldTypeEnum,
 					Default:     "medium",
 					EnumValues:  []string{"low", "medium", "high", "xhigh"},
-					Description: "Default thinking effort level for reasoning models",
+					Description: "默认思考档位",
+				},
+				{
+					Name:        "studio_max_concurrency",
+					Type:        pluginapi.ConfigFieldTypeInteger,
+					Default:     2,
+					Description: "同时发送到 Studio 的最大请求数。",
+				},
+				{
+					Name:        "studio_slot_wait_seconds",
+					Type:        pluginapi.ConfigFieldTypeInteger,
+					Default:     45,
+					Description: "Studio 并发占满时等待本地槽位的秒数。",
+				},
+				{
+					Name:        "upstream_concurrency_wait_seconds",
+					Type:        pluginapi.ConfigFieldTypeInteger,
+					Default:     90,
+					Description: "Studio 返回并发已满时的重试预算（秒）。",
+				},
+				{
+					Name:        "browser_path",
+					Type:        pluginapi.ConfigFieldTypeString,
+					Description: "Studio 登录所用浏览器的路径，留空自动选择。",
 				},
 			},
 		},

@@ -10,6 +10,10 @@ on:
         description: "Release tag (e.g. v1.0.4)"
         required: true
         default: "v1.0.4"
+      test_only:
+        description: "Build test artifacts without publishing a release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -78,8 +82,16 @@ jobs:
       - name: Determine Version
         id: ver
         shell: bash
+        env:
+          RAW_TAG: ${{ inputs.tag || github.ref_name }}
+          TEST_ONLY: ${{ inputs.test_only }}
         run: |
-          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          [[ "$RAW_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
+          if [[ "$TEST_ONLY" == "true" && "$RAW_TAG" != *-test.* ]] ||
+             [[ "$TEST_ONLY" != "true" && "$RAW_TAG" == *-test.* ]]; then
+            echo "Test builds must use a -test. version and cannot be published"
+            exit 1
+          fi
           VERSION="${RAW_TAG#v}"
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -109,7 +121,7 @@ jobs:
           elif [ "${{ matrix.goos }}" = "windows" ]; then
             export CC="x86_64-w64-mingw32-gcc"
           fi
-          go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "out/${LIB_NAME}" ./cmd/step2api-plugin
+          go build -buildmode=c-shared -trimpath -ldflags="-s -w -X github.com/WenPaul/cpa-plugin-step2api/internal/cpa.Version=${{ steps.ver.outputs.version }}" -o "out/${LIB_NAME}" ./cmd/step2api-plugin
           (cd out && zip -j "../${ZIP_NAME}" "${LIB_NAME}")
 
       - name: Upload Artifact
@@ -119,6 +131,7 @@ jobs:
           path: "${{ env.PLUGIN_ID }}_*_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
 
   release:
+    if: ${{ github.event_name == 'push' || !inputs.test_only }}
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest

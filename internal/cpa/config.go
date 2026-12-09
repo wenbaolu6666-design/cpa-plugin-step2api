@@ -10,8 +10,9 @@ const (
 	PluginID   = "step2api"
 	PluginName = "Step2API"
 	ProviderID = "step2api"
-	Version    = "1.0.72"
 )
+
+var Version = "1.0.73-test.ecpa-native.1"
 
 type PluginConfig struct {
 	Enabled               bool   `yaml:"enabled"`
@@ -22,6 +23,7 @@ type PluginConfig struct {
 	PlanWeight            int    `yaml:"plan_weight"`
 	StudioWeight          int    `yaml:"studio_weight"`
 	PlanProvider          string `yaml:"plan_provider"`
+	DefaultWebSearch      bool   `yaml:"default_web_search"`
 	DefaultThinking       bool   `yaml:"default_thinking"`
 	DefaultEffort         string `yaml:"default_effort"`
 	SyncAuthFiles         bool   `yaml:"sync_auth_files"`
@@ -43,6 +45,7 @@ func DefaultPluginConfig() PluginConfig {
 		PlanWeight:            3,
 		StudioWeight:          1,
 		PlanProvider:          "openai-compatible-step",
+		DefaultWebSearch:      true,
 		DefaultThinking:       true,
 		DefaultEffort:         "medium",
 		SyncAuthFiles:         true,
@@ -64,25 +67,30 @@ func ParsePluginConfig(rawYAML []byte) (PluginConfig, error) {
 	var root struct {
 		Plugins struct {
 			Configs struct {
-				Step2API PluginConfig `yaml:"step2api"`
+				Step2API yaml.Node `yaml:"step2api"`
 			} `yaml:"configs"`
 		} `yaml:"plugins"`
 	}
 
-	if err := yaml.Unmarshal(rawYAML, &root); err == nil && root.Plugins.Configs.Step2API.BaseURL != "" {
-		c := root.Plugins.Configs.Step2API
-		if c.ModelPrefix == "" {
-			c.ModelPrefix = cfg.ModelPrefix
-		}
-		if c.DefaultEffort == "" {
-			c.DefaultEffort = cfg.DefaultEffort
-		}
-		return c, nil
+	if err := yaml.Unmarshal(rawYAML, &root); err != nil {
+		return cfg, err
 	}
-
-	_ = yaml.Unmarshal(rawYAML, &cfg)
+	if node := root.Plugins.Configs.Step2API; node.Kind != 0 {
+		if err := node.Decode(&cfg); err != nil {
+			return DefaultPluginConfig(), err
+		}
+	} else if err := yaml.Unmarshal(rawYAML, &cfg); err != nil {
+		return DefaultPluginConfig(), err
+	}
+	defaults := DefaultPluginConfig()
 	if cfg.BaseURL == "" {
-		cfg.BaseURL = "https://studio.stepfun.com"
+		cfg.BaseURL = defaults.BaseURL
+	}
+	if cfg.ModelPrefix == "" {
+		cfg.ModelPrefix = defaults.ModelPrefix
+	}
+	if cfg.DefaultEffort == "" {
+		cfg.DefaultEffort = defaults.DefaultEffort
 	}
 	return cfg, nil
 }
@@ -97,4 +105,3 @@ func CleanModelName(model, prefix string) string {
 	m = strings.TrimPrefix(m, "step/")
 	return m
 }
-

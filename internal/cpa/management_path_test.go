@@ -76,12 +76,3 @@ func TestDeleteAccountRejectsTraversal(t *testing.T) {
 		t.Fatalf("victim file was removed: %v", err)
 	}
 }
-
-func TestResourceHTMLIsStaticOnly(t *testing.T) {
-	html := webUIDashboardHTML
-	for _, needle := range []string{"serviceWorker", "getRegistrations", "__CPA_KEY__", "management-secret-key"} {
-		if strings.Contains(html, needle) {
-			t.Fatalf("resource page must not contain %q", needle)
-		}
-	}
-}

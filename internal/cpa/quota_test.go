@@ -108,11 +108,3 @@ func TestQuotaFetchExposesMonthlyWindowsWithoutOpenPlatformMetrics(t *testing.T)
 		t.Errorf("Summary 不应再生成底部无窗口空进度条，实际得到: %+v", got.Summary)
 	}
 }
-
-func TestWebUIDoesNotShowOpenPlatformCards(t *testing.T) {
-	for _, removed := range []string{"Plus 套餐月池", "现金余额", "累计消费"} {
-		if strings.Contains(webUIDashboardHTML, removed) {
-			t.Errorf("内置管理页不应继续显示开放平台卡片 %q", removed)
-		}
-	}
-}

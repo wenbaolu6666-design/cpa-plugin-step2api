@@ -3,7 +3,6 @@ package cpa
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -11,70 +10,20 @@ import (
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginapi"
 )
 
-func TestResourceRoutesNeverExposeSecrets(t *testing.T) {
-	// 1. Create a dummy config.toml containing a fake management secret
-	fakeSecret := "test-secret-key-boundary-check-987654321"
-	dummyConfig := "management-secret-key = \"" + fakeSecret + "\"" + "\n"
-	_ = os.WriteFile("config.toml", []byte(dummyConfig), 0644)
-	defer os.Remove("config.toml")
-
+func TestLegacyResourceDoesNotExposeAnAccountPage(t *testing.T) {
 	p := NewPlugin(nil)
-
-	resourcePaths := []string{
-		"/accounts",
-		"/",
-		"/v0/resource/plugins/step2api",
-		"/v0/resource/plugins/step2api/accounts",
-	}
-
-	for _, resourcePath := range resourcePaths {
-		req := pluginapi.ManagementRequest{
-			Method: http.MethodGet,
-			Path:   resourcePath,
-		}
-		raw, _ := json.Marshal(req)
-
-		res, err := p.HandleMethod(pluginabi.MethodManagementHandle, raw)
+	t.Cleanup(p.cancel)
+	for _, resourcePath := range []string{"/accounts", "/", "/v0/resource/plugins/step2api/accounts"} {
+		raw, err := json.Marshal(pluginapi.ManagementRequest{Method: http.MethodGet, Path: resourcePath})
 		if err != nil {
-			t.Fatalf("path %s: handleManagementHandle returned error: %v", resourcePath, err)
+			t.Fatal(err)
 		}
-
-		resp, ok := res.(pluginapi.ManagementResponse)
-		if !ok {
-			t.Fatalf("path %s: expected ManagementResponse, got %T", resourcePath, res)
+		result, err := p.HandleMethod(pluginabi.MethodManagementHandle, raw)
+		if err != nil {
+			t.Fatal(err)
 		}
-
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("path %s: expected status 200, got %d", resourcePath, resp.StatusCode)
-		}
-
-		ct := resp.Headers.Get("Content-Type")
-		if !strings.HasPrefix(ct, "text/html") {
-			t.Errorf("path %s: expected text/html content-type, got %s", resourcePath, ct)
-		}
-
-		bodyStr := string(resp.Body)
-
-		// Verification 1: Fake secret must never be discovered or injected
-		if strings.Contains(bodyStr, fakeSecret) {
-			t.Fatalf("CRITICAL SECURITY VIOLATION: path %s leaked file-discovered secret: %s", resourcePath, fakeSecret)
-		}
-
-		// Verification 2: Server-side injection placeholders or globals must not exist
-		forbiddenSubstrings := []string{
-			"/*__INJECT_CPA_KEY__*/",
-			"window.__CPA_KEY__",
-			"__INJECT_CPA_KEY__",
-		}
-		for _, forbidden := range forbiddenSubstrings {
-			if strings.Contains(bodyStr, forbidden) {
-				t.Errorf("path %s contains forbidden secret injection marker: %s", resourcePath, forbidden)
-			}
-		}
-
-		// Verification 3: Static HTML match
-		if bodyStr != webUIDashboardHTML {
-			t.Errorf("path %s did not serve purely static deployed webUIDashboardHTML", resourcePath)
+		if response := result.(pluginapi.ManagementResponse); response.StatusCode != http.StatusNotFound {
+			t.Errorf("%s returned HTTP %d", resourcePath, response.StatusCode)
 		}
 	}
 }
@@ -99,11 +48,8 @@ func TestManagementRegistrationRouteBoundaries(t *testing.T) {
 		}
 	}
 
-	// Resource routes must only serve static paths
-	for _, resRoute := range reg.Resources {
-		if strings.HasPrefix(resRoute.Path, "/v0/management/") {
-			t.Errorf("resource route %s illegally uses management prefix", resRoute.Path)
-		}
+	if len(reg.Resources) != 0 {
+		t.Errorf("separate Step2API resources are still listed: %#v", reg.Resources)
 	}
 }
 
@@ -118,11 +64,5 @@ func TestAccountFilenameUsesOnePortableComponent(t *testing.T) {
 		if got, err := accountFilename(id); err != errInvalidAccountID || got != "" {
 			t.Errorf("invalid account ID %q: filename=%q, err=%v", id, got, err)
 		}
-	}
-}
-
-func TestResourcePageDoesNotChangeServiceWorkerRegistrations(t *testing.T) {
-	if strings.Contains(webUIDashboardHTML, "navigator.serviceWorker") {
-		t.Fatal("static resource page must not modify service worker registrations")
 	}
 }

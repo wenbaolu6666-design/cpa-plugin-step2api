@@ -109,13 +109,6 @@ func (p *Plugin) handleManagementRegister(raw []byte) (any, error) {
 			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/browser-login/cancel", Description: "Cancel isolated browser login"},
 			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/note", Description: "Update account note"},
 		},
-		Resources: []pluginapi.ResourceRoute{
-			{
-				Path:        "/accounts",
-				Menu:        "StepFun Studio",
-				Description: "StepFun AI Studio Console & Account Management",
-			},
-		},
 	}, nil
 }
 
@@ -133,18 +126,6 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
 	if method == "" {
 		method = http.MethodGet
-	}
-
-	// 1. Serve static Web Resource UI only (strictly passive HTML/CSS/JS per CPA Route Boundary policy)
-	if path == "/accounts" || path == "/" || strings.HasPrefix(path, "/v0/resource/plugins/step2api") {
-		return pluginapi.ManagementResponse{
-			StatusCode: http.StatusOK,
-			Headers: http.Header{
-				"Content-Type":  []string{"text/html; charset=utf-8"},
-				"Cache-Control": []string{"no-store"},
-			},
-			Body: []byte(webUIDashboardHTML),
-		}, nil
 	}
 
 	if strings.HasPrefix(path, "/step2api/") {
@@ -340,7 +321,6 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 			errBody, _ := json.Marshal(map[string]any{"error": "写入凭据文件失败: " + saveErr.Error()})
 			return pluginapi.ManagementResponse{StatusCode: http.StatusInternalServerError, Headers: headers, Body: errBody}, nil
 		}
-		p.markLoginStateDone(&payload)
 
 		res, _ := json.Marshal(map[string]any{
 			"ok":      true,

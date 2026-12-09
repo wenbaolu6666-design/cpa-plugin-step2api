@@ -66,31 +66,22 @@
 
 ## 登录与账号管理
 
-### 官方登录（推荐）
+### 在 EasyCLIProxyAPI 添加账号
 
-1. 控制台 → 插件 → Step2API → 账号页，点击 **官方登录（无痕窗口）**。
-2. 插件启动一个独立临时 Profile 的浏览器窗口（`--user-data-dir=<临时目录>`），打开 `studio.stepfun.com`。
-3. 在窗口内完成登录。插件通过本机 DevTools 连接读取 `Oasis-Token` / `Oasis-Webid`，自动写入账号并关闭窗口。
-4. 临时目录随即删除，不读取也不污染你日常浏览器的任何数据。
+1. 打开 EasyCLIProxyAPI 的 OAuth 登录页，选择 **Step2API → 添加账号**。
+2. 在通用授权弹窗点击 **打开授权链接**，然后在单独打开的官方 Studio 登录窗口完成授权。
+3. 返回客户端等待成功提示。CPA 保存凭据，并在访问令牌临近到期时尝试后台续期。
 
-> OAuth 入口本身不会自动弹窗：控制台点击「添加账号」只打开账号页，只有点击「官方登录（无痕窗口）」才会启动浏览器。
-
-### 粘贴 Cookie（兜底）
-
-1. 在浏览器打开 [studio.stepfun.com](https://studio.stepfun.com) 并登录。
-2. F12 → Network → 任意 `/api/` 请求 → 复制完整 Cookie，或直接复制 `Oasis-Token` 的值。
-3. 在账号页粘贴并保存，或写入 `oauth/step2api-<account>.json`：
+已有的 `oauth/step2api-*.json` 凭据可以继续使用。刷新令牌已失效时，从同一个入口重新授权。若要导入自己的现有 Studio 凭据，可在 CPA 的凭据目录放入 JSON 文件，例如
 
 ```json
 {
   "type": "step2api",
   "account_id": "my-step-account",
-  "oasis_token": "eyJhbGciOi...",
-  "web_id": "optional"
+  "oasis_token": "<access JWT>...<refresh JWT>",
+  "web_id": "<optional>"
 }
 ```
-
-`Oasis-Token` 由 `access...refresh` 两段 JWT 组成，插件会按 access 的过期时间自动续期。
 
 ## 配置说明
 
@@ -104,6 +95,7 @@ plugins:
       base_url: "https://studio.stepfun.com"
       model_prefix: "step2api/"
       route_unprefixed_models: true
+      default_web_search: true
       default_thinking: true
       default_effort: "medium"
       sync_auth_files: true
@@ -122,6 +114,7 @@ plugins:
 | `model_prefix` | `step2api/` | 对外模型前缀 |
 | `route_unprefixed_models` | `true` | 是否同时接受无前缀模型名 |
 | `plan_weight` / `studio_weight` | `3` / `1` | Plan 渠道与 Studio 渠道的调度权重 |
+| `default_web_search` | `true` | 支持搜索的 Studio 模型默认联网，请求体 `web_search` 可单次覆盖 |
 | `default_thinking` | `true` | 默认开启思考 |
 | `default_effort` | `medium` | 默认思考档位 |
 | `sync_auth_files` | `true` | 是否把账号同步到 CPA oauth 目录 |
@@ -152,7 +145,7 @@ plugins:
 | POST | `/api/accounts/delete` | 删除账号 |
 | POST | `/api/sync` | 同步账号到 CPA auth 文件 |
 
-账号页：`http://127.0.0.1:8317/v0/resource/plugins/step2api/accounts`。
+OpenAI 兼容客户端使用 CPA 的 API 地址和访问密钥，模型填写 CPA 模型列表显示的名称，例如 `step2api/step-5-preview`。工具由客户端在请求中通过 `tools` 声明。
 
 ## 常见问题
 

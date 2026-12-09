@@ -143,19 +143,30 @@ func (p *Plugin) browserLoginSetStatus(sessionID, status, message string, mutate
 // StartBrowserLogin launches an isolated browser window and waits for the
 // official StepFun login to drop an Oasis-Token cookie.
 func (p *Plugin) StartBrowserLogin() (*BrowserLoginSession, error) {
+	return p.startBrowserLogin(p.ctx, "", false)
+}
+
+func (p *Plugin) startBrowserLogin(parent context.Context, sessionID string, managedByHost bool) (*BrowserLoginSession, error) {
 	browserPath, err := FindLocalBrowser(p.Config().BrowserPath)
 	if err != nil {
 		return nil, err
 	}
 
 	p.browserLoginMu.Lock()
+	defer p.browserLoginMu.Unlock()
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
 	if p.browserLoginCancel != nil {
 		p.browserLoginCancel()
 		p.browserLoginCancel = nil
 	}
-	ctx, cancel := context.WithCancel(p.ctx)
+	ctx, cancel := context.WithCancel(parent)
+	if sessionID == "" {
+		sessionID = fmt.Sprintf("login-%d", time.Now().UnixNano())
+	}
 	session := &BrowserLoginSession{
-		ID:        fmt.Sprintf("login-%d", time.Now().UnixNano()),
+		ID:        sessionID,
 		Status:    browserLoginWaiting,
 		Message:   "已打开独立无痕窗口，请在窗口内完成 StepFun 登录",
 		Browser:   filepath.Base(browserPath),
@@ -164,10 +175,8 @@ func (p *Plugin) StartBrowserLogin() (*BrowserLoginSession, error) {
 	}
 	p.browserLogin = session
 	p.browserLoginCancel = cancel
-	p.browserLoginMu.Unlock()
-
-	go p.runBrowserLogin(ctx, cancel, browserPath, session.ID)
 	copied := *session
+	go p.runBrowserLogin(ctx, cancel, browserPath, session.ID, managedByHost)
 	return &copied, nil
 }
 
@@ -191,7 +200,7 @@ func (p *Plugin) isCurrentLogin(sessionID string) bool {
 	return p.browserLogin != nil && p.browserLogin.ID == sessionID
 }
 
-func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc, browserPath, sessionID string) {
+func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc, browserPath, sessionID string, managedByHost bool) {
 	defer cancel()
 	timeout := time.Duration(p.Config().LoginTimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -216,7 +225,6 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 	args := []string{
 		"--user-data-dir=" + profileDir,
 		"--remote-debugging-port=0",
-		"--disable-blink-features=AutomationControlled",
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--new-window",
@@ -300,17 +308,20 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 			p.browserLoginSetStatus(sessionID, "", "", func(session *BrowserLoginSession) { session.Cookies = names })
 		}
 		if cookieErr == nil && token != "" {
-			payload, saveErr := saveStepFunAccount(resolveOAuthDir(), "", token, webid)
-			if saveErr != nil {
-				p.browserLoginSetStatus(sessionID, browserLoginError, "保存账号失败: "+saveErr.Error(), nil)
-				closeBrowser(pageWS)
+			if loginCtx.Err() != nil || !p.isCurrentLogin(sessionID) {
 				return
 			}
-			p.markLoginStateDone(&payload)
-			p.browserLoginSetStatus(sessionID, browserLoginSuccess, "已自动获取 Oasis-Token，账号已保存: "+payload.AccountID, func(session *BrowserLoginSession) {
-				account := payload
-				session.Account = &account
-			})
+			payload, accountErr := stepFunAccount("", token, webid)
+			if accountErr == nil && !managedByHost {
+				payload, accountErr = saveStepFunAccount(resolveOAuthDir(), "", token, webid)
+			}
+			if accountErr != nil {
+				p.browserLoginSetStatus(sessionID, browserLoginError, "读取 Studio 登录结果失败: "+accountErr.Error(), nil)
+			} else {
+				p.browserLoginSetStatus(sessionID, browserLoginSuccess, "Studio 授权成功", func(session *BrowserLoginSession) {
+					session.Account = &payload
+				})
+			}
 			closeBrowser(pageWS)
 			return
 		}
@@ -350,15 +361,6 @@ func sweepStaleLoginDirs() {
 			continue
 		}
 		_ = os.RemoveAll(filepath.Join(os.TempDir(), entry.Name()))
-	}
-}
-
-func (p *Plugin) markLoginStateDone(payload *AuthFilePayload) {
-	p.loginStateMu.Lock()
-	defer p.loginStateMu.Unlock()
-	for _, state := range p.loginStates {
-		state.Done = true
-		state.Account = payload
 	}
 }
 
@@ -578,8 +580,7 @@ func cdpCloseBrowser(ctx context.Context, wsURL string) error {
 	return cdpCall(ctx, conn, 99, "Browser.close", map[string]any{}, nil)
 }
 
-// saveStepFunAccount writes the auth file used by the plugin and the CPA host.
-func saveStepFunAccount(oauthDir, name, token, webid string) (AuthFilePayload, error) {
+func stepFunAccount(name, token, webid string) (AuthFilePayload, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return AuthFilePayload{}, errors.New("未检测到有效的 Oasis-Token")
@@ -606,7 +607,7 @@ func saveStepFunAccount(oauthDir, name, token, webid string) (AuthFilePayload, e
 			accName = fmt.Sprintf("step-%d", time.Now().Unix()%10000)
 		}
 	}
-	payload := AuthFilePayload{
+	return AuthFilePayload{
 		Type:          "step2api",
 		Provider:      ProviderID,
 		OAuthProvider: ProviderID,
@@ -615,7 +616,16 @@ func saveStepFunAccount(oauthDir, name, token, webid string) (AuthFilePayload, e
 		OasisToken:    token,
 		WebID:         webid,
 		UpdatedAt:     time.Now().Format(time.RFC3339),
+	}, nil
+}
+
+// saveStepFunAccount is used by the legacy management import endpoint.
+func saveStepFunAccount(oauthDir, name, token, webid string) (AuthFilePayload, error) {
+	payload, err := stepFunAccount(name, token, webid)
+	if err != nil {
+		return AuthFilePayload{}, err
 	}
+	accName, token, webid := payload.AccountID, payload.OasisToken, payload.WebID
 	root, filePath, err := openAccountFile(oauthDir, accName)
 	if err != nil {
 		return AuthFilePayload{}, err
