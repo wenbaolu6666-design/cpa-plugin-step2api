@@ -41,8 +41,8 @@ func (p *Plugin) prepareStudioRequest(requested string, payload []byte) (stepstu
 }
 
 func unsupportedTaskParameter(body gjson.Result, extracted *translator.ExtractedRequest) string {
-	if len(extracted.Images) != 0 {
-		return "image inputs"
+	if len(extracted.Images) > 8 {
+		return "more than eight image attachments"
 	}
 	if len(extracted.Tools) != 0 {
 		return "client-provided tools"
@@ -135,8 +135,12 @@ func (p *Plugin) openStudioTurn(ctx context.Context, client *stepstudio.Client, 
 		if instructions := strings.TrimSpace(extracted.BaseSystem); instructions != "" {
 			text = fmt.Sprintf("Instructions:\n%s\n\nConversation:\n%s", instructions, text)
 		}
+		var attachments []stepstudio.TaskAttachment
+		for _, image := range extracted.Images {
+			attachments = append(attachments, stepstudio.TaskAttachment{URL: image.URL, MIME: image.MIME, Name: image.Name})
+		}
 		return client.StreamTask(ctx, stepstudio.TaskRequest{
-			Model: model.ID, Text: text, Thinking: extracted.Thinking, Effort: extracted.Effort,
+			Model: model.ID, Text: text, Thinking: extracted.Thinking, Effort: extracted.Effort, Attachments: attachments,
 		})
 	}
 	assets, err := uploadTurnImages(ctx, client, extracted.Images)

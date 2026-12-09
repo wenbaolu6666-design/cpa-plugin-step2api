@@ -520,10 +520,10 @@ func (c *Client) StreamPlayground(
 	if err != nil {
 		return nil, nil, fmt.Errorf("post stream error: %w", err)
 	}
-	return readStudioStream(ctx, resp)
+	return readStudioStream(ctx, resp, nil)
 }
 
-func readStudioStream(ctx context.Context, resp *http.Response) (<-chan StudioEvent, <-chan error, error) {
+func readStudioStream(ctx context.Context, resp *http.Response, stopIncomplete func()) (<-chan StudioEvent, <-chan error, error) {
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		errBytes, _ := io.ReadAll(resp.Body)
@@ -555,6 +555,12 @@ func readStudioStream(ctx context.Context, resp *http.Response) (<-chan StudioEv
 		defer resp.Body.Close()
 		defer close(eventsCh)
 		defer close(errCh)
+		completed := false
+		defer func() {
+			if !completed && stopIncomplete != nil && ctx.Err() != nil {
+				stopIncomplete()
+			}
+		}()
 
 		reader := bufio.NewReader(resp.Body)
 		var eventData strings.Builder
@@ -602,6 +608,7 @@ func readStudioStream(ctx context.Context, resp *http.Response) (<-chan StudioEv
 							return
 						}
 						if ev.Type == EventDone {
+							completed = true
 							return
 						}
 					}

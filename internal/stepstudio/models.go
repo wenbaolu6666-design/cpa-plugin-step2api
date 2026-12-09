@@ -108,7 +108,7 @@ func convertCatalog(rows []catalogRow, mode Mode) []ModelInfo {
 		known[id] = true
 		m := ModelInfo{
 			ID: id, DisplayName: row.DisplayName, Mode: mode,
-			SupportsThinking: row.Thinking.Mode >= 2, DefaultThinking: row.Thinking.DefaultEnabled,
+			SupportsThinking: row.Thinking.Mode >= 2, DefaultThinking: row.Thinking.DefaultEnabled, SupportsVision: row.Multimodal,
 			DefaultEffort: effortName(row.Thinking.DefaultEffort),
 		}
 		if m.DisplayName == "" {
@@ -120,7 +120,6 @@ func convertCatalog(rows []catalogRow, mode Mode) []ModelInfo {
 			}
 		}
 		if mode == Playground {
-			m.SupportsVision = row.Multimodal
 			m.SupportsTools = true
 			m.SupportsWebSearch = true
 			for _, slider := range row.Config {

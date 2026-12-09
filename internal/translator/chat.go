@@ -112,8 +112,10 @@ func ParseOpenAIRequest(payload []byte, defaultThinking bool, defaultEffort stri
 				req.Effort = "medium"
 			case "high":
 				req.Effort = "high"
-			case "xhigh", "ultra", "max":
+			case "xhigh", "ultra":
 				req.Effort = "xhigh"
+			case "max":
+				req.Effort = "max"
 			default:
 				req.Effort = "medium"
 			}
