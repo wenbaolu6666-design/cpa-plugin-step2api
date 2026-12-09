@@ -133,7 +133,7 @@ jobs:
           path: "${{ env.PLUGIN_ID }}_*_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
 
       - name: Checkout the CPA host used by ECPA
-        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         uses: actions/checkout@v4
         with:
           repository: router-for-me/CLIProxyAPI
@@ -142,14 +142,14 @@ jobs:
           persist-credentials: false
 
       - name: Build the CPA host for integration testing
-        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         working-directory: testdata/cpa-host
         env:
           CGO_ENABLED: "1"
         run: go build -o "$RUNNER_TEMP/step2api-test-core" ./cmd/server
 
-      - name: Verify Studio login and idle refresh in CPA
-        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+      - name: Verify Studio login, idle refresh, and token usage in CPA
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         run: |
           go build -o "$RUNNER_TEMP/step2api-test-browser" ./testdata/mock-browser
           python3 testdata/verify-native-ecpa.py "$RUNNER_TEMP/step2api-test-core" out/step2api.so "$RUNNER_TEMP/step2api-test-browser"
@@ -160,18 +160,48 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
       - name: Download Artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: Generate checksums.txt & Publish Release
+      - name: Generate checksums.txt and publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/step2api-release-notes.md"
+          awk -v tag="$RELEASE_TAG" '
+            $1 == "##" {
+              if (show) exit
+              if (index($2, tag "（") == 1 || $2 == tag) show = 1
+              next
+            }
+            show { sub(/\r$/, ""); print }
+          ' CHANGELOG.md > "$NOTES"
+          if ! grep -q '[^[:space:]]' "$NOTES"; then
+            echo "Missing CHANGELOG.md entry for $RELEASE_TAG" >&2
+            exit 1
+          fi
+
           cd artifacts
-          sha256sum *.zip > checksums.txt
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          gh release upload "$TAG" *.zip checksums.txt --clobber -R "${{ github.repository }}" || \
-          gh release create "$TAG" *.zip checksums.txt --title "$TAG - Step2API Plugin Release" --notes "StepFun AI Studio native CPA plugin release." -R "${{ github.repository }}"
+          packages=()
+          for os in darwin linux windows; do
+            for arch in amd64 arm64; do
+              packages+=("step2api_${RELEASE_TAG#v}_${os}_${arch}.zip")
+            done
+          done
+          sha256sum "${packages[@]}" > checksums.txt
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${packages[@]}" checksums.txt --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --notes-file "$NOTES" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" "${packages[@]}" checksums.txt \
+              --target "$GITHUB_SHA" --title "$RELEASE_TAG - Step2API Plugin Release" \
+              --notes-file "$NOTES" --latest --repo "$GITHUB_REPOSITORY"
+          fi
