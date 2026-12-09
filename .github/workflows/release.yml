@@ -65,18 +65,19 @@ jobs:
           go-version-file: go.mod
           check-latest: true
 
-      - name: Install Toolchains on Linux
-        if: runner.os == 'Linux'
+      - name: Install the Linux arm64 cross compiler
+        if: matrix.goos == 'linux' && matrix.goarch == 'arm64'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 zip
+          sudo apt-get install -y gcc-aarch64-linux-gnu
 
-      - name: Install LLVM-MinGW for Windows arm64
-        if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
+      - name: Install LLVM-MinGW for Windows
+        if: matrix.goos == 'windows'
         run: |
           curl -fsSL -o /tmp/llvm-mingw.tar.xz "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64.tar.xz"
           sudo mkdir -p /opt/llvm-mingw
           sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          /opt/llvm-mingw/bin/x86_64-w64-mingw32-gcc --version
           /opt/llvm-mingw/bin/aarch64-w64-mingw32-gcc --version
 
       - name: Determine Version
@@ -119,6 +120,7 @@ jobs:
             export PATH="/opt/llvm-mingw/bin:$PATH"
             export CC="aarch64-w64-mingw32-gcc"
           elif [ "${{ matrix.goos }}" = "windows" ]; then
+            export PATH="/opt/llvm-mingw/bin:$PATH"
             export CC="x86_64-w64-mingw32-gcc"
           fi
           go build -buildmode=c-shared -trimpath -ldflags="-s -w -X github.com/WenPaul/cpa-plugin-step2api/internal/cpa.Version=${{ steps.ver.outputs.version }}" -o "out/${LIB_NAME}" ./cmd/step2api-plugin

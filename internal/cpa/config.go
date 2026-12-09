@@ -12,7 +12,7 @@ const (
 	ProviderID = "step2api"
 )
 
-var Version = "1.0.73-test.ecpa-native.5"
+var Version = "1.0.73-test.ecpa-native.6"
 
 type PluginConfig struct {
 	Enabled               bool   `yaml:"enabled"`
