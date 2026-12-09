@@ -96,8 +96,8 @@ func TestParseOpenAIRequestExtractsLeadingDeveloperRoleAndMapsMaxEffort(t *testi
 	if err != nil {
 		t.Fatalf("ParseOpenAIRequest failed: %v", err)
 	}
-	if req.Effort != "xhigh" {
-		t.Fatalf("expected effort xhigh for max, got %q", req.Effort)
+	if req.Effort != "max" {
+		t.Fatalf("expected the native max level to be preserved, got %q", req.Effort)
 	}
 	if !strings.Contains(req.BaseSystem, "You are Codex on Windows.") || !strings.Contains(req.BaseSystem, "AGENTS rules here.") {
 		t.Fatalf("leading developer messages should be in BaseSystem: %q", req.BaseSystem)

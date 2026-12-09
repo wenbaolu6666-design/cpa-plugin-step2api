@@ -63,6 +63,8 @@ type ExtractedRequest struct {
 	Effort           string
 	Temperature      float64
 	MaxTokens        int
+	TopP             *float64
+	FrequencyPenalty *float64
 	EnableWebSearch  bool
 }
 
@@ -78,13 +80,23 @@ func ParseOpenAIRequest(payload []byte, defaultThinking bool, defaultEffort stri
 		EnableWebSearch: defaultWebSearch,
 	}
 
-	if t := parsed.Get("temperature"); t.Exists() {
+	if topP := parsed.Get("top_p"); topP.Type == gjson.Number {
+		value := topP.Float()
+		req.TopP = &value
+	}
+	if penalty := parsed.Get("frequency_penalty"); penalty.Type == gjson.Number {
+		value := penalty.Float()
+		req.FrequencyPenalty = &value
+	}
+	if t := parsed.Get("temperature"); t.Exists() && t.Type != gjson.Null {
 		req.Temperature = t.Float()
 	}
-	if maxT := parsed.Get("max_tokens"); maxT.Exists() {
+	if maxT := parsed.Get("max_tokens"); maxT.Type == gjson.Number {
 		req.MaxTokens = int(maxT.Int())
-	} else if maxC := parsed.Get("max_completion_tokens"); maxC.Exists() {
+	} else if maxC := parsed.Get("max_completion_tokens"); maxC.Type == gjson.Number {
 		req.MaxTokens = int(maxC.Int())
+	} else if maxO := parsed.Get("max_output_tokens"); maxO.Type == gjson.Number {
+		req.MaxTokens = int(maxO.Int())
 	}
 
 	if effort := parsed.Get("reasoning_effort"); effort.Exists() {

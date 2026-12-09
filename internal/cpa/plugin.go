@@ -53,6 +53,8 @@ type Plugin struct {
 
 	slotMu sync.Mutex
 	slots  chan struct{}
+
+	catalog studioCatalog
 }
 
 func NewPlugin(hostCall HostCallFunc) *Plugin {

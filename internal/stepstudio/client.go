@@ -105,10 +105,12 @@ type StepPlanNextRenew struct {
 }
 
 type ChatModelConfig struct {
-	MaxTokens   int     `json:"max_tokens,omitempty"`
-	Temperature float64 `json:"temperature,omitempty"`
-	Thinking    bool    `json:"thinking,omitempty"`
-	Effort      string  `json:"effort,omitempty"`
+	TopP             *float64 `json:"top_p,omitempty"`
+	FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
+	MaxTokens        int      `json:"max_tokens,omitempty"`
+	Temperature      float64  `json:"temperature"`
+	Thinking         bool     `json:"thinking"`
+	Effort           string   `json:"effort,omitempty"`
 }
 
 type ChatModelPayload struct {
@@ -518,6 +520,10 @@ func (c *Client) StreamPlayground(
 	if err != nil {
 		return nil, nil, fmt.Errorf("post stream error: %w", err)
 	}
+	return readStudioStream(ctx, resp)
+}
+
+func readStudioStream(ctx context.Context, resp *http.Response) (<-chan StudioEvent, <-chan error, error) {
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		errBytes, _ := io.ReadAll(resp.Body)
@@ -589,7 +595,12 @@ func (c *Client) StreamPlayground(
 							}
 							return
 						}
-						eventsCh <- ev
+						select {
+						case eventsCh <- ev:
+						case <-ctx.Done():
+							errCh <- ctx.Err()
+							return
+						}
 						if ev.Type == EventDone {
 							return
 						}

@@ -171,15 +171,9 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 		}
 
 		var modelsList []map[string]any
-		for _, m := range stepstudio.SupportedModels {
+		for _, m := range p.catalogModels("", "") {
 			modelsList = append(modelsList, map[string]any{
-				"id":                m.ID,
-				"display_name":      m.DisplayName,
-				"multimodal":        m.SupportsVision,
-				"max_output_tokens": m.MaxTokens,
-				"thinking": map[string]any{
-					"effort_options": m.AllowedEfforts,
-				},
+				"id": p.Config().ModelPrefix + m.Alias(), "capabilities": m,
 			})
 		}
 

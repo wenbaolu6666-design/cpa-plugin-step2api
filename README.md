@@ -38,7 +38,7 @@
 
 ## 核心特性
 
-- **全模型流式接入**：`step-3.5-flash`、`step-3.7-flash`、`step-5-preview`、`step-router-v1` 与 `step-audio-*`。
+- **双模式流式接入**：从 AI Studio 的 Playground 和「新建任务」分别读取对话模型目录。
 - **思维链透传**：原生抓取 `reasoning_delta` 并转成 OpenAI `reasoning_content`，支持 `low` / `medium` / `high` / `xhigh`。
 - **工具调用**：`tools` 协议注入 + 结构化 `tool_calls` 抽取；文本形式的工具调用也会被识别并转译。
 - **内置工具自动改写**：`python`、`file_write`、`file_read`、`document_parser` 会映射到客户端实际声明的命令工具
@@ -50,6 +50,30 @@
   避免 CPA 核心按 429/503 连续重试 5 分钟。
 - **九大能力接入**：`auth_provider`、`model_provider`、`model_router`、`executor`、`quota_provider`、
   `management_api`、`scheduler`、`command_line_plugin`、`request_lifecycle_plugin`。
+
+## Playground 与新建任务
+
+请求模型名示例为 `step2api/step-5-playground` 和 `step2api/step-5-task`。已经在用的无后缀名称，如 `step2api/step-5-preview`，继续路由到 Playground。模型排除规则可按基名排除两个版本，也可用后缀只排除一种模式。
+
+| 能力 | `-playground` | `-task` |
+| --- | --- | --- |
+| 上游请求 | Studio 对话流 | 创建独立 Studio 工作区和会话，启动任务并订阅事件 |
+| 可调思考参数 | 思考开关和 `reasoning_effort` | 工作区请求接受 `model.config.thinking` 和 `effort` |
+| 采样参数 | `temperature` 0–1，默认 1；`top_p` 0–1，默认 0.95；`max_tokens` 1–64000，默认 64000；`frequency_penalty` 0–2，默认 0 | Studio 工作区请求只有思考配置。插件会提示显式传入的不兼容采样参数 |
+| 联网 | 插件默认开启，可由请求的 `web_search` 覆盖 | 由 Studio 工作区决定可用的内置工具 |
+| 工具 | 支持客户端声明的 `tools` | Studio 执行工作区内置工具，API 返回文本、思考和用量 |
+| 附件 | 支持目录标记为多模态的模型接收图片 | Studio 官网通过工作区文件路径关联附件，当前 API 接入支持文本任务 |
+
+Studio 目录快照中的思考档位如下。客户端传入模型没有的高档位时，使用不高于请求的最近档位。实时拉取时使用上游返回的范围。
+
+| 模型基名 | Playground 与 Task 的可用档位 | Studio 默认 |
+| --- | --- | --- |
+| `step-5` | low、medium、high、xhigh、max | high |
+| `step-5-preview` | low、medium、high | medium |
+| `step-3.7-flash` | low、medium、high | medium |
+| `step-3.5-flash-2603` | low、high | low |
+
+插件只在对话模型列表暴露上述两种模式的模型。Playground 另有图像生成、语音合成与听写目录，属于不同的上游入口。
 
 ## 安装
 
@@ -145,7 +169,7 @@ plugins:
 | POST | `/api/accounts/delete` | 删除账号 |
 | POST | `/api/sync` | 同步账号到 CPA auth 文件 |
 
-OpenAI 兼容客户端使用 CPA 的 API 地址和访问密钥，模型填写 CPA 模型列表显示的名称，例如 `step2api/step-5-preview`。工具由客户端在请求中通过 `tools` 声明。
+OpenAI 兼容客户端使用 CPA 的 API 地址和访问密钥，模型填写 CPA 模型列表显示的名称，例如 `step2api/step-5-preview-playground`。Playground 的客户端工具通过 `tools` 声明。
 
 ## 常见问题
 

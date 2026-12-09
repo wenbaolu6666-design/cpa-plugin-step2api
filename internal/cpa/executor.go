@@ -153,9 +153,12 @@ func applyModelEffortHint(extracted *translator.ExtractedRequest, effortHint str
 	case "high":
 		extracted.Thinking = true
 		extracted.Effort = "high"
-	case "xhigh", "ultra", "max":
+	case "xhigh", "ultra":
 		extracted.Thinking = true
 		extracted.Effort = "xhigh"
+	case "max":
+		extracted.Thinking = true
+		extracted.Effort = "max"
 	}
 }
 
@@ -306,52 +309,6 @@ func fitPlaygroundChatRequest(
 		}
 	}
 	return chatReq
-}
-
-func clampExtractedForStudio(cleanModel string, extracted *translator.ExtractedRequest) {
-	if extracted == nil {
-		return
-	}
-	limit := 64000
-	if info, ok := stepstudio.GetModelInfo(cleanModel); ok {
-		if info.MaxTokens > 0 {
-			limit = info.MaxTokens
-		}
-		if !info.SupportsWebSearch {
-			extracted.EnableWebSearch = false
-		}
-		if !info.SupportsThinking {
-			extracted.Thinking = false
-			extracted.Effort = ""
-		} else if extracted.Thinking && len(info.AllowedEfforts) > 0 {
-			allowed := false
-			for _, candidate := range info.AllowedEfforts {
-				if strings.EqualFold(candidate, extracted.Effort) {
-					extracted.Effort = candidate
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				if strings.EqualFold(extracted.Effort, "xhigh") {
-					extracted.Effort = info.AllowedEfforts[len(info.AllowedEfforts)-1]
-				} else if info.DefaultEffort != "" {
-					extracted.Effort = info.DefaultEffort
-				} else {
-					extracted.Effort = info.AllowedEfforts[0]
-				}
-			}
-		}
-	}
-	if extracted.MaxTokens <= 0 || extracted.MaxTokens > limit {
-		extracted.MaxTokens = limit
-	}
-	if extracted.Temperature < 0 {
-		extracted.Temperature = 0
-	}
-	if extracted.Temperature > 2 {
-		extracted.Temperature = 2
-	}
 }
 
 func pluginErrorFromUpstreamErr(err error) *pluginabi.Error {
@@ -624,61 +581,24 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 		return nil, pluginabi.NewError("unauthorized", "no StepFun Oasis-Token found in credentials", http.StatusUnauthorized)
 	}
 
-	cfg := p.Config()
-	cleanModel, effortSuffix := splitModelAndEffortSuffix(CleanModelName(req.Model, cfg.ModelPrefix))
-	extracted, err := translator.ParseOpenAIRequest(req.Payload, cfg.DefaultThinking, cfg.DefaultEffort, cfg.DefaultWebSearch)
+	model, extracted, err := p.prepareStudioRequest(req.Model, req.Payload)
 	if err != nil {
-		return nil, fmt.Errorf("parse request payload: %w", err)
+		return nil, err
 	}
-	applyModelEffortHint(extracted, effortSuffix)
-	clampExtractedForStudio(cleanModel, extracted)
-
 	ctx, cancel := context.WithTimeout(p.ctx, 10*time.Minute)
 	client := stepstudio.NewClient(p.Config().BaseURL, token, webID, nil)
-	assetIDs, err := uploadTurnImages(ctx, client, extracted.Images)
-	if err != nil {
-		cancel()
-		return nil, pluginabi.NewError("image_upload_failed", "上传图片到 StepFun Studio 失败: "+err.Error(), http.StatusBadGateway)
-	}
-
-	convID, err := client.CreateConversation(ctx)
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("create upstream conversation failed: %w", err)
-	}
-	p.rememberFreshToken(token, client.GetToken(), webID, authFile)
-
-	turnText := translator.RenderTranscript(extracted.Messages)
-	if strings.TrimSpace(turnText) == "" {
-		turnText = "…"
-	}
-	chatReq := stepstudio.PlaygroundChatRequest{
-		Model: stepstudio.ChatModelPayload{
-			ModelID: cleanModel,
-			Config: stepstudio.ChatModelConfig{
-				MaxTokens:   extracted.MaxTokens,
-				Temperature: extracted.Temperature,
-				Thinking:    extracted.Thinking,
-				Effort:      extracted.Effort,
-			},
-		},
-		Content:         turnText,
-		SystemPrompt:    extracted.SystemPrompt,
-		AssetIDs:        assetIDs,
-		EnableWebSearch: extracted.EnableWebSearch,
-	}
 
 	releaseSlot, slotErr := p.acquireStudioSlot(ctx)
 	if slotErr != nil {
 		cancel()
 		return nil, slotErr
 	}
-	eventsCh, errCh, err := startPlaygroundWithFallback(ctx, client, convID, req.Model, req.Payload, chatReq, extracted, p.upstreamWaitBudget())
+	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted)
 	if err != nil {
 		cancel()
 		releaseSlot()
 		if !isConcurrencyLimitError(err) {
-			p.noteStudioUpstreamFailure(cleanModel, err)
+			p.noteStudioUpstreamFailure(model.ID, err)
 		}
 		if pErr := pluginErrorFromUpstreamErr(err); pErr != nil {
 			return nil, pErr
@@ -691,7 +611,8 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 		streamID = uuid.NewString()
 	}
 
-	trans := translator.NewStreamTranslator(cleanModel)
+	trans := translator.NewStreamTranslator(model.Alias())
+	p.rememberFreshToken(token, client.GetToken(), webID, authFile)
 	trans.SetTools(extracted.Tools)
 
 	go func() {
@@ -703,6 +624,9 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 			}
 		}()
 		for ev := range eventsCh {
+			if model.Mode == stepstudio.Task && !taskOutputEvent(ev.Type) {
+				continue
+			}
 			chunks := trans.TranslateEvent(ev)
 			for _, chunk := range chunks {
 				_ = p.emitStreamChunk(streamID, chunk)
@@ -718,7 +642,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 						_, _ = p.callHost(pluginabi.MethodHostLog, map[string]any{
 							"level":   "warn",
 							"message": fmt.Sprintf("Step2API tool turn has no Studio token usage after %s (%d ms)", end, time.Since(started).Milliseconds()),
-							"fields":  map[string]any{"model": cleanModel, "reason": trans.CutReason()},
+							"fields":  map[string]any{"model": model.Alias(), "reason": trans.CutReason()},
 						})
 					}
 				}
@@ -735,7 +659,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 		}
 		if sErr := <-errCh; sErr != nil {
 			if !isConcurrencyLimitError(sErr) {
-				p.noteStudioUpstreamFailure(cleanModel, sErr)
+				p.noteStudioUpstreamFailure(model.ID, sErr)
 			}
 			pErr := pluginErrorFromUpstreamErr(sErr)
 			if pErr == nil {
@@ -773,15 +697,10 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 		return nil, pluginabi.NewError("unauthorized", "no StepFun Oasis-Token found in credentials", http.StatusUnauthorized)
 	}
 
-	cfg := p.Config()
-	cleanModel, effortSuffix := splitModelAndEffortSuffix(CleanModelName(req.Model, cfg.ModelPrefix))
-	extracted, err := translator.ParseOpenAIRequest(req.Payload, cfg.DefaultThinking, cfg.DefaultEffort, cfg.DefaultWebSearch)
+	model, extracted, err := p.prepareStudioRequest(req.Model, req.Payload)
 	if err != nil {
 		return nil, err
 	}
-	applyModelEffortHint(extracted, effortSuffix)
-	clampExtractedForStudio(cleanModel, extracted)
-
 	client := stepstudio.NewClient(p.Config().BaseURL, token, webID, nil)
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Minute)
 	earlyCut := false
@@ -790,36 +709,6 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 			cancel()
 		}
 	}()
-	assetIDs, err := uploadTurnImages(ctx, client, extracted.Images)
-	if err != nil {
-		return nil, pluginabi.NewError("image_upload_failed", "上传图片到 StepFun Studio 失败: "+err.Error(), http.StatusBadGateway)
-	}
-
-	convID, err := client.CreateConversation(ctx)
-	if err != nil {
-		return nil, err
-	}
-	p.rememberFreshToken(token, client.GetToken(), webID, authFile)
-
-	turnText := translator.RenderTranscript(extracted.Messages)
-	if strings.TrimSpace(turnText) == "" {
-		turnText = "…"
-	}
-	chatReq := stepstudio.PlaygroundChatRequest{
-		Model: stepstudio.ChatModelPayload{
-			ModelID: cleanModel,
-			Config: stepstudio.ChatModelConfig{
-				MaxTokens:   extracted.MaxTokens,
-				Temperature: extracted.Temperature,
-				Thinking:    extracted.Thinking,
-				Effort:      extracted.Effort,
-			},
-		},
-		Content:         turnText,
-		SystemPrompt:    extracted.SystemPrompt,
-		AssetIDs:        assetIDs,
-		EnableWebSearch: extracted.EnableWebSearch,
-	}
 
 	releaseSlot, slotErr := p.acquireStudioSlot(ctx)
 	if slotErr != nil {
@@ -831,10 +720,10 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 			releaseSlot()
 		}
 	}()
-	eventsCh, errCh, err := startPlaygroundWithFallback(ctx, client, convID, req.Model, req.Payload, chatReq, extracted, p.upstreamWaitBudget())
+	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted)
 	if err != nil {
 		if !isConcurrencyLimitError(err) {
-			p.noteStudioUpstreamFailure(cleanModel, err)
+			p.noteStudioUpstreamFailure(model.ID, err)
 		}
 		if pErr := pluginErrorFromUpstreamErr(err); pErr != nil {
 			return nil, pErr
@@ -842,6 +731,7 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 		return nil, err
 	}
 
+	p.rememberFreshToken(token, client.GetToken(), webID, authFile)
 	var contentBuilder strings.Builder
 	var reasoningBuilder strings.Builder
 	var finalUsage *stepstudio.UsageInfo
@@ -859,6 +749,9 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 
 eventLoop:
 	for ev := range eventsCh {
+		if model.Mode == stepstudio.Task && !taskOutputEvent(ev.Type) {
+			continue
+		}
 		switch ev.Type {
 		case stepstudio.EventContentBlockStart:
 			var d stepstudio.ContentBlockStartData
@@ -964,8 +857,8 @@ eventLoop:
 			if _, isTool := nativeToolIndex[d.BlockIndex]; isTool {
 				completedDeclaredTools++
 			}
-		case stepstudio.EventMessageDelta, stepstudio.EventFinal:
-			if observed := ev.Usage(); observed != nil {
+		case stepstudio.EventMessageDelta, stepstudio.EventMessageStop, stepstudio.EventFinal, stepstudio.EventDone:
+			if observed := ev.Usage(); observed.HasTokenCounts() {
 				finalUsage = observed
 			}
 		}
@@ -974,7 +867,7 @@ eventLoop:
 	if !earlyCut {
 		if sErr := <-errCh; sErr != nil {
 			if !isConcurrencyLimitError(sErr) {
-				p.noteStudioUpstreamFailure(cleanModel, sErr)
+				p.noteStudioUpstreamFailure(model.ID, sErr)
 			}
 			if pErr := pluginErrorFromUpstreamErr(sErr); pErr != nil {
 				return nil, pErr
@@ -1046,7 +939,7 @@ eventLoop:
 		"id":      "chatcmpl-" + uuid.NewString()[:8],
 		"object":  "chat.completion",
 		"created": time.Now().Unix(),
-		"model":   cleanModel,
+		"model":   model.Alias(),
 		"choices": []map[string]any{
 			{
 				"index":         0,

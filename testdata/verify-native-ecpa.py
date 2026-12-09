@@ -30,6 +30,35 @@ class StudioStub(BaseHTTPRequestHandler):
     old_token = oasis(185)
     refreshes = []
     chats = []
+    tasks = []
+
+    def catalog_rows(self, models):
+        return [{
+            "model": model, "display_name": model, "is_multimodal": model != "step-3.5-flash-2603",
+            "thinking": {"mode": 3, "default_enabled": True, "default_effort": 2,
+                         "effort_options": [1, 2, 3, 4, 5] if model == "step-5" else [1, 2, 3]},
+            "config": [
+                {"key": "temperature", "default_value": 1, "min": 0, "max": 1},
+                {"key": "top_p", "default_value": .95, "min": 0, "max": 1},
+                {"key": "max_tokens", "default_value": 64000, "min": 1, "max": 64000},
+                {"key": "frequency_penalty", "default_value": 0, "min": 0, "max": 2},
+            ],
+        } for model in models]
+
+    def do_GET(self):
+        if self.path != "/api/stdhttp/v1/studio/workspaces/100/messages/202/events?last_seq=0":
+            self.send_error(404)
+            return
+        events = [
+            ("message_start", {"message_id": "202"}),
+            ("tool_call_start", {"block_index": 1, "tool_name": "remote_bash", "arguments_json": "{}"}),
+            ("tool_call_end", {"block_index": 1}),
+            ("text_delta", {"delta": "workspace fixture"}),
+            ("final", {"usage": {"tokens_in": 81, "tokens_out": 12, "cached_tokens": 42}}),
+            ("done", {}),
+        ]
+        self.reply(b"".join(b"data: " + json.dumps({"type": kind, "data": value}).encode() + b"\\n\\n"
+                            for kind, value in events), "text/event-stream")
 
     def log_message(self, *args):
         pass
@@ -45,8 +74,24 @@ class StudioStub(BaseHTTPRequestHandler):
         if self.path.endswith("/RefreshToken"):
             self.refreshes.append((self.headers.get("Oasis-Webid"), self.headers.get("Cookie")))
             self.reply(json.dumps({"token": self.updated_token}).encode())
+        elif self.path.endswith("/GetStudioPlaygroundConfig"):
+            models = self.catalog_rows(["step-5", "step-5-preview", "step-3.7-flash", "step-3.5-flash-2603"])
+            self.reply(json.dumps({"chat": {"models": models}, "asr": {"models": [{"model": "fixture-asr"}]}}).encode())
+        elif self.path.endswith("/ListStudioModelConfigs"):
+            models = self.catalog_rows(["step-5", "step-5-preview", "step-3.7-flash", "step-fixture-task-only"])
+            self.reply(json.dumps({"models": models}).encode())
+        elif self.path.endswith("/CreateStudioWorkspace"):
+            self.reply(b'{"workspace":{"workspace_id":"100"}}')
         elif self.path.endswith("/CreateConversation"):
-            self.reply(b'{"conversation":{"conversation_id":"fixture-conversation"}}')
+            if "workspaceId" in body:
+                assert body["workspaceId"] == "100"
+                self.reply(b'{"conversation":{"conversation_id":201}}')
+            else:
+                self.reply(b'{"conversation":{"conversation_id":"201"}}')
+        elif self.path.endswith("/StartStudioWorkspaceRun"):
+            assert body["workspaceId"] == "100" and body["conversationId"] == "201"
+            self.tasks.append(body)
+            self.reply(b'{"assistant_message_id":202}')
         elif self.path == "/api/stdhttp/v1/studio/stream":
             self.chats.append(body["chat"])
             events = [("text_delta", {"delta": "fixture response"})]
@@ -193,6 +238,42 @@ plugins:
                     assert err.code == 404
                 print("PASS: standard host login starts the browser fixture and persists one credential", flush=True)
 
+                advertised = {model["id"] for model in request("/v1/models")["data"] if model["id"].startswith("step2api/")}
+                expected = {"step2api/" + model + "-" + mode for mode, models in (
+                    ("playground", ("step-5", "step-5-preview", "step-3.7-flash", "step-3.5-flash-2603")),
+                    ("task", ("step-5", "step-5-preview", "step-3.7-flash", "step-fixture-task-only")),
+                ) for model in models}
+                assert advertised == expected, advertised
+                pg = request("/v1/chat/completions", data={
+                    "model": "step2api/step-5-playground",
+                    "messages": [{"role": "user", "content": "exercise sliders"}],
+                    "reasoning_effort": "max", "temperature": 0,
+                    "max_tokens": 12, "top_p": 0.41, "frequency_penalty": 1.25,
+                })
+                assert pg["choices"][0]["message"]["content"] == "fixture response"
+                assert StudioStub.chats[-1]["model"] == {
+                    "model_id": "step-5", "config": {"thinking": True, "effort": "max", "max_tokens": 12,
+                                                 "temperature": 0, "top_p": 0.41, "frequency_penalty": 1.25},
+                }, StudioStub.chats[-1]["model"]
+                task = {
+                    "model": "step2api/step-5-task", "reasoning_effort": "max",
+                    "messages": [{"role": "system", "content": "task instruction"},
+                                 {"role": "user", "content": "exercise native workspace"}],
+                }
+                out_task = request("/v1/chat/completions", data=task)
+                assert out_task["choices"][0]["message"]["content"] == "workspace fixture"
+                assert not out_task["choices"][0]["message"].get("tool_calls")
+                assert out_task["usage"]["total_tokens"] == 93
+                assert "task instruction" in StudioStub.tasks[-1]["text"]
+                assert StudioStub.tasks[-1]["model"] == {"modelId": "step-5", "config": {"thinking": True, "effort": "max"}}
+                try:
+                    request("/v1/chat/completions", data={**task, "temperature": 0})
+                    raise AssertionError("Task accepted a Playground sampling control")
+                except HTTPError as err:
+                    assert err.code == 400
+                print("PASS: two independent upstream model lists, aliases, slider parameters, Task transport and tool isolation", flush=True)
+
+
                 payload = {
                     "model": "step2api/step-5-preview",
                     "messages": [{"role": "user", "content": "exercise tools"}],
@@ -235,7 +316,7 @@ plugins:
                     ]
                 completed = [frame["response"] for frame in frames if frame.get("type") == "response.completed"]
                 assert len(completed) == 1, [frame.get("type") for frame in frames]
-                assert StudioStub.chats[-1]["model"]["config"]["effort"] == "xhigh"
+                assert StudioStub.chats[-1]["model"]["config"]["effort"] == "high"
                 count = completed[0]["usage"]
                 assert (count["input_tokens"], count["output_tokens"], count["total_tokens"]) == (20, 4, 24), count
 
