@@ -1,0 +1,193 @@
+"""Exercise the published CPA host and a native plugin against synthetic Studio sessions."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+def oasis(access_seconds):
+    def jwt(seconds):
+        claims = json.dumps({"exp": int(time.time()) + seconds}).encode()
+        encoded = base64.urlsafe_b64encode(claims).rstrip(b"=").decode()
+        return f"eyJhbGciOiJub25lIn0.{encoded}.test"
+
+    return jwt(access_seconds) + "..." + jwt(86400)
+
+
+class StudioStub(BaseHTTPRequestHandler):
+    updated_token = oasis(1800)
+    old_token = oasis(185)
+    refreshes = []
+    chats = []
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, data, content_type="application/json"):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        if self.path.endswith("/RefreshToken"):
+            self.refreshes.append((self.headers.get("Oasis-Webid"), self.headers.get("Cookie")))
+            self.reply(json.dumps({"token": self.updated_token}).encode())
+        elif self.path.endswith("/CreateConversation"):
+            self.reply(b'{"conversation":{"conversation_id":"fixture-conversation"}}')
+        elif self.path == "/api/stdhttp/v1/studio/stream":
+            self.chats.append(body["chat"])
+            events = [
+                ("text_delta", {"delta": "fixture response"}),
+                ("final", {"usage": {"tokens_in": 20, "tokens_out": 4}}),
+                ("done", {}),
+            ]
+            self.reply(b"".join(
+                b"data: " + json.dumps({"type": event, "data": data}).encode() + b"\n\n"
+                for event, data in events
+            ), "text/event-stream")
+        else:
+            self.send_error(404)
+
+
+def wait_for(description, predicate, timeout=35):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = predicate()
+            if result:
+                return result
+        except (FileNotFoundError, TimeoutError, URLError):
+            pass
+        time.sleep(0.25)
+    raise AssertionError(f"timed out waiting for {description}")
+
+
+def main(core, plugin, browser):
+    browser_token = oasis(1800)
+    with tempfile.TemporaryDirectory(prefix="step2api-e2e-") as temp, ThreadingHTTPServer(("127.0.0.1", 0), StudioStub) as studio:
+        work = Path(temp)
+        plugin_dir = work / "plugins/linux/amd64"
+        plugin_dir.mkdir(parents=True)
+        shutil.copy2(plugin, plugin_dir / "step2api.so")
+        auth_dir = work / "oauth"
+        auth_dir.mkdir()
+        old = auth_dir / "step2api-legacy.json"
+        old.write_text(json.dumps({
+            "type": "step2api", "account_id": "legacy", "web_id": "legacy-web",
+            "oasis_token": StudioStub.old_token, "note": "retain old credential settings",
+        }))
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = reserve.getsockname()[1]
+        url = f"http://127.0.0.1:{port}"
+        config = work / "config.yaml"
+        config.write_text(f"""server:
+  host: 127.0.0.1
+  port: {port}
+management:
+  allow-remote: false
+  secret-key: fixture-management
+  disable-control-panel: true
+access:
+  api-keys:
+    - fixture-api
+oauth:
+  auth-dir: {json.dumps(str(auth_dir))}
+plugins:
+  enabled: true
+  dir: plugins
+  configs:
+    step2api:
+      enabled: true
+      base_url: http://127.0.0.1:{studio.server_port}
+      browser_path: {json.dumps(str(browser))}
+      default_thinking: false
+""")
+        threading.Thread(target=studio.serve_forever, daemon=True).start()
+        log = work / "host.log"
+        with log.open("w") as log_stream, subprocess.Popen(
+            [core, "-config", str(config)], cwd=work, stdout=log_stream, stderr=subprocess.STDOUT,
+            env={**os.environ, "STEP2API_TEST_BROWSER_TOKEN": browser_token},
+        ) as host:
+            def request(path, *, management=False, data=None):
+                credential = "fixture-management" if management else "fixture-api"
+                req = Request(url + path, headers={
+                    "Authorization": f"Bearer {credential}", "Content-Type": "application/json",
+                }, data=json.dumps(data).encode() if data is not None else None)
+                with urlopen(req, timeout=3) as response:
+                    return json.load(response)
+
+            def check_old_auth():
+                old_data = json.loads(old.read_text())
+                return old_data if old_data["oasis_token"] == StudioStub.updated_token else None
+
+            try:
+                # No status, model, or quota request is made before this file changes.
+                refreshed = wait_for("idle host refresh and persisted credential", check_old_auth)
+                assert refreshed["note"] == "retain old credential settings"
+                assert StudioStub.refreshes == [("legacy-web", "Oasis-Token=" + StudioStub.old_token)]
+                print("PASS: existing credential renewed in the idle CPA host and retained its note", flush=True)
+
+                start = request("/v8/management/oauth/auth-url?provider=step2api&browser=none&auto_open=false", management=True)
+                query = urlencode({"state": start["state"]})
+                status_path = "/v8/management/oauth/status?" + query
+                assert request(status_path, management=True)["status"] == "wait"
+                with urlopen(start["url"], timeout=5) as launch:
+                    assert launch.status == 200
+                def login_complete():
+                    status = request(status_path, management=True)
+                    assert status["status"] != "error", status
+                    return status["status"] == "ok"
+                wait_for("standard ECPA login completion", login_complete)
+                credentials = list(auth_dir.glob("*.json"))
+                assert len(credentials) == 2, [file.name for file in credentials]
+                new = next(file for file in credentials if file != old)
+                assert json.loads(new.read_text())["oasis_token"] == browser_token
+                try:
+                    urlopen(url + "/v0/resource/plugins/step2api/accounts", timeout=3)
+                    raise AssertionError("old account page is still served")
+                except HTTPError as err:
+                    assert err.code == 404
+                print("PASS: standard host login starts the browser fixture and persists one credential", flush=True)
+
+                payload = {
+                    "model": "step2api/step-5-preview",
+                    "messages": [{"role": "user", "content": "exercise tools"}],
+                    "tools": [{"type": "function", "function": {"name": "echo_tool", "parameters": {"type": "object"}}}],
+                }
+                out = request("/v1/chat/completions", data=payload)
+                assert out["choices"][0]["message"]["content"] == "fixture response"
+                seen = StudioStub.chats[-1]
+                assert seen["enable_web_search"] and not seen["model"]["config"].get("thinking", False)
+                assert "echo_tool" in json.dumps(seen)
+                request("/v1/chat/completions", data={**payload, "web_search": False, "reasoning_effort": "high"})
+                override = StudioStub.chats[-1]
+                assert not override["enable_web_search"] and override["model"]["config"]["thinking"]
+                print("PASS: ordinary tool requests and search/thinking defaults and overrides reach Studio", flush=True)
+            except Exception:
+                print(log.read_text(errors="replace")[-12000:], file=sys.stderr)
+                raise
+            finally:
+                host.terminate()
+                try:
+                    host.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    host.kill()
+                studio.shutdown()
+
+
+if __name__ == "__main__":
+    main(*(str(Path(argument).resolve()) for argument in sys.argv[1:]))

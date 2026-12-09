@@ -130,6 +130,28 @@ jobs:
           name: plugin-${{ matrix.goos }}-${{ matrix.goarch }}
           path: "${{ env.PLUGIN_ID }}_*_${{ matrix.goos }}_${{ matrix.goarch }}.zip"
 
+      - name: Checkout the CPA host used by ECPA
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        uses: actions/checkout@v4
+        with:
+          repository: router-for-me/CLIProxyAPI
+          ref: 4b6f627dd4bd86c76248fd5f3e1fbbc01545bdc2
+          path: testdata/cpa-host
+          persist-credentials: false
+
+      - name: Build the CPA host for integration testing
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        working-directory: testdata/cpa-host
+        env:
+          CGO_ENABLED: "1"
+        run: go build -o "$RUNNER_TEMP/step2api-test-core" ./cmd/server
+
+      - name: Verify Studio login and idle refresh in CPA
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          go build -o "$RUNNER_TEMP/step2api-test-browser" ./testdata/mock-browser
+          python3 testdata/verify-native-ecpa.py "$RUNNER_TEMP/step2api-test-core" out/step2api.so "$RUNNER_TEMP/step2api-test-browser"
+
   release:
     if: ${{ github.event_name == 'push' || !inputs.test_only }}
     name: Publish GitHub Release
