@@ -1,5 +1,7 @@
 """Exercise the published CPA host and a native plugin against synthetic Studio sessions."""
 import base64
+from email import policy
+from email.parser import BytesParser
 import json
 import os
 from pathlib import Path
@@ -73,7 +75,12 @@ class StudioStub(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/api/stdhttp/v1/studio/workspaces/100/files":
             assert self.headers.get("Content-Type", "").startswith("multipart/form-data; boundary=")
-            assert b'name="file"' in raw and b"image/png" in raw and b"PNG" in raw
+            message = BytesParser(policy=policy.default).parsebytes(
+                f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode() + raw
+            )
+            parts = list(message.iter_parts())
+            assert len(parts) == 1 and parts[0].get_param("name", header="content-disposition") == "file"
+            assert parts[0].get_content_type() == "image/png" and parts[0].get_payload(decode=True).startswith(bytes.fromhex("89504e47"))
             self.reply(b'{"data":{"file":{"path":"uploads/fixture.png","name":"fixture.png"}}}')
             return
         body = json.loads(raw or b"{}")

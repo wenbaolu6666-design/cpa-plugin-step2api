@@ -169,6 +169,12 @@ func (c *Client) uploadTaskAttachment(ctx context.Context, workspace protoID, fi
 	if err != nil {
 		return "", err
 	}
+	if len(data) > 10<<20 {
+		return "", fmt.Errorf("Studio workspace image exceeds 10 MiB")
+	}
+	if mediaType == "" {
+		mediaType = http.DetectContentType(data)
+	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	header := make(textproto.MIMEHeader)

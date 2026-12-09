@@ -2,7 +2,7 @@
 
 这里记录每个发布版本的主要变化。写法以使用者能看懂为准：先说明会影响什么，再说明是否需要升级，不堆内部代码术语。
 
-## v1.0.74-test.studio-modes.3
+## v1.0.74-test.studio-modes.4
 
 - 分别同步 Playground 与新建任务的模型清单，发布带 -playground 和 -task 后缀的模型。旧模型名继续映射到 Playground。
 - Playground 透传官方采样和联网开关。Task 走 Studio 工作区并收集真实用量。

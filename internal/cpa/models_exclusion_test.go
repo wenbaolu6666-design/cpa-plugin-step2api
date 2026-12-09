@@ -8,6 +8,7 @@ import (
 
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginabi"
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginapi"
+	"github.com/WenPaul/cpa-plugin-step2api/internal/stepstudio"
 )
 
 func TestStaticModelsAreEmptyWithoutCredentials(test *testing.T) {
@@ -118,5 +119,17 @@ func TestModelExclusionAccountAndDisabled(t *testing.T) {
 	}
 	if len(respDis.Models) != 0 {
 		t.Errorf("disabled account must return 0 models, got %d", len(respDis.Models))
+	}
+}
+
+func TestLegacyAndModeSpecificExclusions(t *testing.T) {
+	for _, mode := range studioModes {
+		model, _ := stepstudio.FindModel(stepstudio.FallbackModels(mode), "step-3.5-flash-2603")
+		if !modeModelExcluded(model, "step2api/", []string{"step-3.5-flash"}) {
+			t.Errorf("legacy exclusion should cover %s", model.Alias())
+		}
+		if found := modeModelExcluded(model, "step2api/", []string{"step2api/step-3.5-flash-2603-task"}); found != (mode == stepstudio.Task) {
+			t.Errorf("mode-specific exclusion incorrectly matched %s", model.Alias())
+		}
 	}
 }
