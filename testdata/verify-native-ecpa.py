@@ -324,14 +324,48 @@ plugins:
                 })
                 tool_calls = tool_output["choices"][0]["message"]["tool_calls"]
                 assert len(tool_calls) == 1 and tool_calls[0]["function"]["name"] == "echo_tool"
-                updated_config = config.read_text().replace("default_thinking: false", "default_thinking: true\n      default_web_search: false")
+                updated_config = config.read_text() + """
+      playground_thinking: true
+      playground_effort: auto
+      playground_web_search: false
+      playground_temperature: 0
+      playground_top_p: 0.45
+      playground_max_tokens: 321
+      playground_frequency_penalty: 1.2
+      task_thinking: false
+      task_effort: low
+"""
                 config.write_text(updated_config)
                 def settings_reloaded():
                     request("/v1/chat/completions", data=payload)
                     chat = StudioStub.chats[-1]
-                    return not chat["enable_web_search"] and chat["model"]["config"].get("thinking")
+                    settings = chat["model"]["config"]
+                    return not chat["enable_web_search"] and settings == {
+                        "max_tokens": 321, "temperature": 0, "top_p": 0.45, "frequency_penalty": 1.2,
+                        "thinking": True, "effort": "medium",
+                    }
                 wait_for("updated plugin defaults", settings_reloaded, timeout=15)
-                print("PASS: tool calls work by default and search/thinking config and request overrides reach Studio", flush=True)
+                request("/v1/chat/completions", data={
+                    **payload, "temperature": 0.21, "top_p": 0.62, "max_tokens": 12,
+                    "frequency_penalty": 0, "web_search": True, "reasoning_effort": "high",
+                })
+                seen = StudioStub.chats[-1]
+                assert seen["enable_web_search"] and seen["model"]["config"] == {
+                    "max_tokens": 12, "temperature": 0.21, "top_p": 0.62, "frequency_penalty": 0, "thinking": True, "effort": "high",
+                }
+                request("/v1/chat/completions", data={k: v for k, v in task.items() if k != "reasoning_effort"})
+                assert StudioStub.tasks[-1]["model"]["config"] == {"thinking": False}
+                request("/v1/chat/completions", data=task)
+                assert StudioStub.tasks[-1]["model"]["config"] == {"thinking": True, "effort": "max"}
+                info = next(p for p in request("/v8/management/plugins", management=True)["plugins"] if p["id"] == "step2api")
+                fields = {field["name"]: field for field in info["metadata"]["config_fields"]}
+                assert {k for k in fields if k.startswith("playground_")} == {
+                    "playground_thinking", "playground_effort", "playground_web_search", "playground_temperature",
+                    "playground_top_p", "playground_max_tokens", "playground_frequency_penalty",
+                }
+                assert {k for k in fields if k.startswith("task_")} == {"task_thinking", "task_effort"}
+                assert "auto" in fields["playground_effort"]["enum_values"]
+                print("PASS: Playground and Task defaults are exposed separately and explicit requests override them", flush=True)
 
                 response_request = Request(url + "/v1/responses", headers={
                     "Authorization": "Bearer fixture-api",

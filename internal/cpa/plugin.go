@@ -144,6 +144,8 @@ func (p *Plugin) HandleMethod(method string, raw []byte) (any, error) {
 	}
 }
 
+var studioEffortOptions = []string{"auto", "low", "medium", "high", "xhigh", "max"}
+
 func (p *Plugin) handleRegister(raw []byte) (any, error) {
 	if len(raw) > 0 {
 		var in struct {
@@ -173,25 +175,15 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 					Default:     "https://studio.stepfun.com",
 					Description: "StepFun AI Studio base URL",
 				},
-				{
-					Name:        "default_web_search",
-					Type:        pluginapi.ConfigFieldTypeBoolean,
-					Default:     true,
-					Description: "默认允许联网搜索。请求可通过 web_search 覆盖。",
-				},
-				{
-					Name:        "default_thinking",
-					Type:        pluginapi.ConfigFieldTypeBoolean,
-					Default:     true,
-					Description: "默认开启思考。请求可通过 reasoning_effort 覆盖。",
-				},
-				{
-					Name:        "default_effort",
-					Type:        pluginapi.ConfigFieldTypeEnum,
-					Default:     "medium",
-					EnumValues:  []string{"low", "medium", "high", "xhigh"},
-					Description: "默认思考档位",
-				},
+				{Name: "playground_thinking", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Playground · 思考模式。留空沿用原有思考设置。"},
+				{Name: "playground_effort", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: studioEffortOptions, Description: "Playground · 思考强度。auto 使用所选模型的 Studio 默认档位。"},
+				{Name: "playground_web_search", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Playground · 联网搜索。开启后允许模型搜索网页。留空沿用原有设置。"},
+				{Name: "playground_temperature", Type: pluginapi.ConfigFieldTypeNumber, Default: 1, Description: "Playground · 随机性，0 到 1。越低越稳定，越高越多样。留空使用 Studio 默认。"},
+				{Name: "playground_top_p", Type: pluginapi.ConfigFieldTypeNumber, Default: 0.95, Description: "Playground · 核采样，0 到 1。值越低，模型从越少的候选词中选取。"},
+				{Name: "playground_max_tokens", Type: pluginapi.ConfigFieldTypeInteger, Default: 64000, Description: "Playground · 输出上限，1 到 64000。限制单次回答可生成的 Token 数。"},
+				{Name: "playground_frequency_penalty", Type: pluginapi.ConfigFieldTypeNumber, Default: 0, Description: "Playground · 重复惩罚，0 到 2。值越高，模型越少重复已经出现的词。"},
+				{Name: "task_thinking", Type: pluginapi.ConfigFieldTypeBoolean, Description: "新建任务 · 思考模式。只作用于 -task 模型。留空沿用原有设置。"},
+				{Name: "task_effort", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: studioEffortOptions, Description: "新建任务 · 思考强度。auto 使用所选模型的 Studio 默认档位。"},
 				{
 					Name:        "studio_max_concurrency",
 					Type:        pluginapi.ConfigFieldTypeInteger,

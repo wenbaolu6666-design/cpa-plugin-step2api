@@ -21,7 +21,8 @@ func (p *Plugin) prepareStudioRequest(requested string, payload []byte) (stepstu
 	if !found {
 		return model, nil, pluginabi.NewError("model_not_found", "Studio does not list this model for "+string(mode), http.StatusNotFound)
 	}
-	extracted, err := translator.ParseOpenAIRequest(payload, cfg.DefaultThinking, cfg.DefaultEffort, cfg.DefaultWebSearch)
+	thinking, defaultEffort, search := cfg.studioDefaults(mode)
+	extracted, err := translator.ParseOpenAIRequest(payload, thinking, defaultEffort, search)
 	if err != nil {
 		return model, nil, err
 	}
@@ -36,7 +37,7 @@ func (p *Plugin) prepareStudioRequest(requested string, payload []byte) (stepstu
 		return model, nil, pluginabi.NewError("unsupported_image_input", "This Studio model does not accept image input", http.StatusBadRequest)
 	}
 	applyModelEffortHint(extracted, effort)
-	applyStudioModelSettings(model, extracted, body)
+	applyStudioModelSettings(model, extracted, body, cfg)
 	return model, extracted, nil
 }
 
@@ -58,7 +59,28 @@ func unsupportedTaskParameter(body gjson.Result, extracted *translator.Extracted
 	return ""
 }
 
-func applyStudioModelSettings(model stepstudio.ModelInfo, req *translator.ExtractedRequest, body gjson.Result) {
+func (cfg PluginConfig) studioDefaults(mode stepstudio.Mode) (bool, string, bool) {
+	thinking := cfg.DefaultThinking
+	effort := cfg.DefaultEffort
+	webSearch := false
+	thinkingOverride, effortOverride := cfg.TaskThinking, cfg.TaskEffort
+	if mode == stepstudio.Playground {
+		thinkingOverride, effortOverride = cfg.PlaygroundThinking, cfg.PlaygroundEffort
+		webSearch = cfg.DefaultWebSearch
+		if cfg.PlaygroundWebSearch != nil {
+			webSearch = *cfg.PlaygroundWebSearch
+		}
+	}
+	if thinkingOverride != nil {
+		thinking = *thinkingOverride
+	}
+	if effortOverride != "" {
+		effort = strings.ToLower(strings.TrimSpace(effortOverride))
+	}
+	return thinking, effort, webSearch
+}
+
+func applyStudioModelSettings(model stepstudio.ModelInfo, req *translator.ExtractedRequest, body gjson.Result, cfg PluginConfig) {
 	if !model.SupportsThinking {
 		req.Thinking = false
 	}
@@ -84,12 +106,18 @@ func applyStudioModelSettings(model stepstudio.ModelInfo, req *translator.Extrac
 		switch param.Key {
 		case "temperature":
 			v := param.Default
+			if cfg.PlaygroundTemperature != nil {
+				v = *cfg.PlaygroundTemperature
+			}
 			if raw := body.Get(param.Key); raw.Type == gjson.Number {
 				v = raw.Float()
 			}
 			req.Temperature = limit(v)
 		case "max_tokens":
 			v := param.Default
+			if cfg.PlaygroundMaxTokens != nil {
+				v = float64(*cfg.PlaygroundMaxTokens)
+			}
 			for _, field := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
 				if body.Get(field).Type == gjson.Number {
 					v = float64(req.MaxTokens)
@@ -99,6 +127,9 @@ func applyStudioModelSettings(model stepstudio.ModelInfo, req *translator.Extrac
 			req.MaxTokens = int(limit(v))
 		case "top_p":
 			v := param.Default
+			if cfg.PlaygroundTopP != nil {
+				v = *cfg.PlaygroundTopP
+			}
 			if req.TopP != nil {
 				v = *req.TopP
 			}
@@ -106,6 +137,9 @@ func applyStudioModelSettings(model stepstudio.ModelInfo, req *translator.Extrac
 			req.TopP = &v
 		case "frequency_penalty":
 			v := param.Default
+			if cfg.PlaygroundFrequencyPenalty != nil {
+				v = *cfg.PlaygroundFrequencyPenalty
+			}
 			if req.FrequencyPenalty != nil {
 				v = *req.FrequencyPenalty
 			}
