@@ -40,8 +40,10 @@ func stepAuthData(payload AuthFilePayload, fileName string, metadata map[string]
 	var next time.Time
 	delete(metadata, "refresh_interval_seconds")
 	delete(metadata, "expires_at")
+	delete(metadata, "access_token")
 	access, refresh, err := stepstudio.SplitToken(payload.OasisToken)
 	if err == nil {
+		metadata["access_token"] = access
 		accessExpiry := stepstudio.GetTokenExpiration(access)
 		refreshExpiry := stepstudio.GetTokenExpiration(refresh)
 		if !accessExpiry.IsZero() {
@@ -94,8 +96,8 @@ func (p *Plugin) handleAuthRefresh(raw []byte) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("refresh StepFun Studio credential: %w", err)
 	}
-	if !hasLaterAccessExpiry(newToken, payload.OasisToken) {
-		return nil, fmt.Errorf("Studio refresh did not return a newer access token")
+	if !hasUsableRefreshedAccess(newToken, payload.OasisToken, time.Now()) {
+		return nil, fmt.Errorf("Studio refresh did not return a usable access token")
 	}
 	payload.OasisToken = newToken
 	auth := stepAuthData(payload, "", req.Metadata)
@@ -112,4 +114,20 @@ func hasLaterAccessExpiry(candidate, current string) bool {
 	}
 	currentAccess, _, _ := stepstudio.SplitToken(current)
 	return stepstudio.GetTokenExpiration(candidateAccess).After(stepstudio.GetTokenExpiration(currentAccess))
+}
+
+func hasUsableRefreshedAccess(candidate, current string, now time.Time) bool {
+	candidateAccess, _, err := stepstudio.SplitToken(candidate)
+	if err != nil {
+		return false
+	}
+	candidateExpiry := stepstudio.GetTokenExpiration(candidateAccess)
+	if candidateExpiry.IsZero() {
+		return false
+	}
+	if candidateExpiry.After(now) {
+		return true
+	}
+	currentAccess, _, _ := stepstudio.SplitToken(current)
+	return candidateExpiry.After(stepstudio.GetTokenExpiration(currentAccess))
 }

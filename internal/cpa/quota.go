@@ -236,10 +236,18 @@ func (p *Plugin) saveTokenToDisk(fpath, token, webID string) {
 		return
 	}
 	previous, _ := rawMap["oasis_token"].(string)
-	if previous != "" && !hasLaterAccessExpiry(token, previous) {
+	if previous == token {
+		return
+	}
+	if previous != "" && !hasUsableRefreshedAccess(token, previous, time.Now()) {
 		return
 	}
 	rawMap["oasis_token"] = token
+	if access, _, err := stepstudio.SplitToken(token); err == nil {
+		if expiry := stepstudio.GetTokenExpiration(access); !expiry.IsZero() {
+			rawMap["expires_at"] = expiry.UTC().Format(time.RFC3339)
+		}
+	}
 	if webID != "" {
 		rawMap["web_id"] = webID
 	}

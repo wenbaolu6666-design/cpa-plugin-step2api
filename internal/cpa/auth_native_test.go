@@ -76,9 +76,85 @@ func TestLegacyCredentialSchedulesAndRenewsWhenIdle(t *testing.T) {
 		result.Auth.Metadata["note"] != "existing note" {
 		t.Fatal("renewal did not preserve metadata, rotate the token, and schedule the next refresh")
 	}
+	if access, _, err := stepstudio.SplitToken(nextToken); err != nil || result.Auth.Metadata["access_token"] != access {
+		t.Fatal("renewal did not expose the access token to the host")
+	}
 	auth = stepAuthData(AuthFilePayload{OasisToken: token, Disabled: true}, "", nil)
 	if !auth.NextRefreshAfter.IsZero() || auth.Metadata["refresh_interval_seconds"] != nil {
 		t.Fatal("disabled credentials must not get scheduled")
+	}
+}
+
+func TestAuthRefreshAcceptsUnchangedButValidAccessToken(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	token := fixtureOasis(now.Add(20*time.Minute), now.Add(24*time.Hour))
+	p := NewPlugin(nil)
+	t.Cleanup(p.cancel)
+	studio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": token})
+	}))
+	defer studio.Close()
+	p.config.BaseURL = studio.URL
+	auth := stepAuthData(AuthFilePayload{AccountID: "stable", OasisToken: token, WebID: "known-web"}, "step2api-stable.json", nil)
+	refresh, err := p.handleAuthRefresh(mustJSON(t, pluginapi.AuthRefreshRequest{
+		AuthID: auth.ID, AuthProvider: auth.Provider, Metadata: auth.Metadata,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := refresh.(pluginapi.AuthRefreshResponse)
+	want := now.Add(20*time.Minute - authRefreshLeadSeconds*time.Second)
+	if result.Auth.Metadata["oasis_token"] != token || !result.NextRefreshAfter.Equal(want) {
+		t.Fatal("valid idempotent renewal was rejected or rescheduled incorrectly")
+	}
+}
+
+func TestAuthRefreshRejectsUnchangedExpiredAccessToken(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	token := fixtureOasis(now.Add(-time.Minute), now.Add(24*time.Hour))
+	p := NewPlugin(nil)
+	t.Cleanup(p.cancel)
+	studio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": token})
+	}))
+	defer studio.Close()
+	p.config.BaseURL = studio.URL
+	auth := stepAuthData(AuthFilePayload{AccountID: "expired", OasisToken: token, WebID: "known-web"}, "step2api-expired.json", nil)
+	if _, err := p.handleAuthRefresh(mustJSON(t, pluginapi.AuthRefreshRequest{
+		AuthID: auth.ID, AuthProvider: auth.Provider, Metadata: auth.Metadata,
+	})); err == nil {
+		t.Fatal("unchanged expired access token was accepted")
+	}
+}
+
+func TestSaveTokenToDiskPersistsRotatedRefreshWithValidAccess(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	accessExpiry := now.Add(20 * time.Minute)
+	previous := fixtureOasis(accessExpiry, now.Add(24*time.Hour))
+	rotated := fixtureOasis(accessExpiry, now.Add(48*time.Hour))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "step2api-stable.json")
+	original := map[string]any{"oasis_token": previous, "web_id": "old-web", "expires_at": accessExpiry.UTC().Format(time.RFC3339)}
+	encoded, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPlugin(nil)
+	t.Cleanup(p.cancel)
+	p.saveTokenToDisk(path, rotated, "new-web")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["oasis_token"] != rotated || saved["web_id"] != "new-web" || saved["expires_at"] != accessExpiry.UTC().Format(time.RFC3339) {
+		t.Fatal("rotated refresh token with valid access was not persisted")
 	}
 }
 
