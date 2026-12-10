@@ -9,7 +9,7 @@ import (
 const (
 	PluginID        = "step2api"
 	PluginName      = "Step Studio"
-	ProviderID      = "step studio"
+	ProviderID      = "step2api"
 	OAuthProviderID = PluginID
 )
 

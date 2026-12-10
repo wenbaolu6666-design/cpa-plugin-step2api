@@ -246,7 +246,7 @@ plugins:
                 # No status, model, or quota request is made before this file changes.
                 refreshed = wait_for("idle host refresh and persisted credential", check_old_auth)
                 assert refreshed["note"] == "retain old credential settings"
-                assert refreshed["type"] == "step studio" and refreshed["oauth_provider"] == "step2api"
+                assert refreshed["type"] == "step2api" and refreshed["oauth_provider"] == "step2api"
                 assert StudioStub.refreshes == [("legacy-web", "Oasis-Token=" + StudioStub.old_token)]
                 print("PASS: existing credential renewed in the idle CPA host and retained its note", flush=True)
 
@@ -269,11 +269,11 @@ plugins:
                 new = next(file for file in credentials if file != old)
                 persisted = json.loads(new.read_text())
                 assert persisted["oasis_token"] == browser_token
-                assert persisted["type"] == "step studio" and persisted["oauth_provider"] == "step2api"
+                assert persisted["type"] == "step2api" and persisted["oauth_provider"] == "step2api"
                 auth_rows = request("/v8/management/credentials", management=True)["files"]
                 studio_rows = [row for row in auth_rows if row.get("name") in {file.name for file in credentials}]
                 assert len(studio_rows) == 2
-                assert all(row.get("provider") == "step studio" and row.get("supports_quota") for row in studio_rows)
+                assert all(row.get("provider") == "step2api" and row.get("supports_quota") for row in studio_rows)
                 print("PASS: existing and new credentials expose the renamed provider and still support quota", flush=True)
                 try:
                     urlopen(url + "/v0/resource/plugins/step2api/accounts", timeout=3)
@@ -461,7 +461,7 @@ plugins:
                 def find_stream_usage():
                     records = request("/v8/management/observability/usage/queue?count=200", management=True)
                     return next((rec for rec in records if rec.get("endpoint") == "POST /v1/responses"
-                                 and rec.get("provider") == "step studio"
+                                 and rec.get("provider") == "step2api"
                                  and rec.get("tokens", {}).get("total_tokens") != 93), None)
                 usage = wait_for("CPA usage queue record", find_stream_usage, timeout=8)["tokens"]
                 assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (20, 4, 24), usage

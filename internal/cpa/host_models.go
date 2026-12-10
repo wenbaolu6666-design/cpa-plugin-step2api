@@ -56,7 +56,7 @@ func studioProviderIDs() []string {
 
 func isOwnProviderKey(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case ProviderID, OAuthProviderID, "stepstudio", "stepfun":
+	case ProviderID, "stepstudio", "stepfun":
 		return true
 	default:
 		return false
