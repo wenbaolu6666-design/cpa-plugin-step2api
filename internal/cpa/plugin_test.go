@@ -1,7 +1,9 @@
 package cpa
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginabi"
@@ -118,21 +120,18 @@ func TestPluginLifecycle(t *testing.T) {
 	}
 
 	println("STEP 7")
-	// 7. Quota Fetch fallback
+	// A Studio session before sign-in cannot report account quota.
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"mode":1,"activated":false}`))
+	guest := "header." + claims + ".signature"
 	fetchReq := pluginapi.QuotaFetchRequest{
 		AuthID:   "test-user",
 		Provider: ProviderID,
 		Metadata: map[string]any{
-			"oasis_token": "sample_access...sample_refresh",
+			"oasis_token": guest + "..." + guest,
 		},
 	}
 	rawFetch, _ := json.Marshal(fetchReq)
-	res, err = p.HandleMethod(pluginabi.MethodQuotaFetch, rawFetch)
-	if err != nil {
-		t.Fatalf("quota.fetch failed: %v", err)
-	}
-	qFetch, ok := res.(pluginapi.QuotaFetchResponse)
-	if !ok || len(qFetch.Groups) == 0 {
-		t.Errorf("unexpected quota fetch response: %v", res)
+	if _, err := p.HandleMethod(pluginabi.MethodQuotaFetch, rawFetch); err == nil || !strings.Contains(err.Error(), "游客会话") {
+		t.Fatalf("quota.fetch should reject a guest credential: %v", err)
 	}
 }
