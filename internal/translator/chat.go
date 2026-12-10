@@ -194,7 +194,7 @@ func ParseOpenAIRequest(payload []byte, defaultThinking bool, defaultEffort stri
 	}
 
 	if len(req.Tools) > 0 {
-		toolsJSON, _ := json.MarshalIndent(req.Tools, "", "  ")
+		toolsJSON, _ := json.Marshal(req.Tools)
 		protocol := fmt.Sprintf(ToolProtocolTemplate, toolChoiceDirective(parsed), string(toolsJSON))
 		req.ToolProtocol = protocol
 		req.SoftToolProtocol = fmt.Sprintf(SoftToolProtocolTemplate, toolChoiceDirective(parsed), string(toolsJSON))
@@ -264,25 +264,9 @@ func RenderTranscript(messages []ChatMessage) string {
 
 	var blocks []string
 	for _, msg := range messages {
-		switch msg.Role {
-		case "user":
-			blocks = append(blocks, "### User\n"+msg.Content)
-		case "assistant":
-			if len(msg.ToolCalls) > 0 {
-				tcBytes, _ := json.Marshal(msg.ToolCalls)
-				blocks = append(blocks, "### Assistant (tool calls)\n"+string(tcBytes)+"\n"+msg.Content)
-			} else {
-				blocks = append(blocks, "### Assistant\n"+msg.Content)
-			}
-		case "tool":
-			blocks = append(blocks, fmt.Sprintf("### Tool result (%s)\n%s", msg.ToolCallID, msg.Content))
-		case "developer":
-			blocks = append(blocks, "### System update\n"+msg.Content)
-		default:
-			blocks = append(blocks, fmt.Sprintf("### %s\n%s", msg.Role, msg.Content))
-		}
+		blocks = append(blocks, renderTranscriptBlock(msg))
 	}
-	blocks = append(blocks, "### Instruction\nContinue the conversation above; reply to the final user message.")
+	blocks = append(blocks, transcriptInstruction)
 	return strings.Join(blocks, "\n\n")
 }
 

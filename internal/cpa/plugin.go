@@ -55,11 +55,14 @@ type Plugin struct {
 	slots  chan struct{}
 
 	catalog studioCatalog
+
+	convMu sync.Mutex
+	convs  map[string]*studioConversation
 }
 
 func NewPlugin(hostCall HostCallFunc) *Plugin {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Plugin{
+	p := &Plugin{
 		ctx:          ctx,
 		cancel:       cancel,
 		hostCall:     hostCall,
@@ -67,6 +70,8 @@ func NewPlugin(hostCall HostCallFunc) *Plugin {
 		blockedUntil: make(map[string]time.Time),
 		tokenCache:   make(map[string]string),
 	}
+	SetDiagSink(p.diagSink)
+	return p
 }
 
 func (p *Plugin) SetHostCall(fn HostCallFunc) {

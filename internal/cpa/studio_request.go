@@ -156,7 +156,7 @@ func taskOutputEvent(event string) bool {
 }
 
 func (p *Plugin) openStudioTurn(ctx context.Context, client *stepstudio.Client, model stepstudio.ModelInfo,
-	requested string, payload []byte, extracted *translator.ExtractedRequest) (<-chan stepstudio.StudioEvent, <-chan error, error) {
+	requested string, payload []byte, extracted *translator.ExtractedRequest, sessionKey string) (<-chan stepstudio.StudioEvent, <-chan error, error) {
 	text := strings.TrimSpace(translator.RenderTranscript(extracted.Messages))
 	if text == "" {
 		return nil, nil, pluginabi.NewError("invalid_request", "Studio requires a text prompt", http.StatusBadRequest)
@@ -177,9 +177,18 @@ func (p *Plugin) openStudioTurn(ctx context.Context, client *stepstudio.Client, 
 	if err != nil {
 		return nil, nil, pluginabi.NewError("image_upload_failed", "上传图片到 StepFun Studio 失败: "+err.Error(), http.StatusBadGateway)
 	}
-	conversation, err := client.CreateConversation(ctx)
+	conversation, turnMessages, err := p.planConversationTurn(ctx, client, sessionKey, extracted)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Studio conversation: %w", err)
+	}
+	turnText := strings.TrimSpace(translator.RenderTranscript(turnMessages))
+	if turnText == "" {
+		p.dropConversation(sessionKey)
+		conversation, turnMessages, err = p.planConversationTurn(ctx, client, "", extracted)
+		if err != nil {
+			return nil, nil, fmt.Errorf("create Studio conversation: %w", err)
+		}
+		turnText = strings.TrimSpace(translator.RenderTranscript(turnMessages))
 	}
 	chat := stepstudio.PlaygroundChatRequest{
 		Model: stepstudio.ChatModelPayload{
@@ -189,7 +198,11 @@ func (p *Plugin) openStudioTurn(ctx context.Context, client *stepstudio.Client, 
 				FrequencyPenalty: extracted.FrequencyPenalty, Thinking: extracted.Thinking, Effort: extracted.Effort,
 			},
 		},
-		Content: text, SystemPrompt: extracted.SystemPrompt, AssetIDs: assets, EnableWebSearch: extracted.EnableWebSearch,
+		Content: turnText, SystemPrompt: extracted.SystemPrompt, AssetIDs: assets, EnableWebSearch: extracted.EnableWebSearch,
 	}
-	return startPlaygroundWithFallback(ctx, client, conversation, requested, payload, chat, extracted, p.upstreamWaitBudget())
+	events, errCh, err := startPlaygroundWithFallback(ctx, client, conversation, requested, payload, chat, extracted, turnMessages, p.upstreamWaitBudget())
+	if err != nil {
+		p.dropConversation(sessionKey)
+	}
+	return events, errCh, err
 }

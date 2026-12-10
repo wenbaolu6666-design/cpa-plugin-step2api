@@ -27,7 +27,7 @@ func TestFitPlaygroundChatRequestPreservesToolProtocolUnder1MiB(t *testing.T) {
 		AssetIDs:     []string{},
 	}
 
-	fitted := fitPlaygroundChatRequest("conv_123", req, baseSys, toolProto, maxStudioRequestBodyBytes)
+	fitted := fitPlaygroundChatRequest("conv_123", req, baseSys, toolProto, maxStudioRequestBodyBytes, nil)
 	body, err := json.Marshal(stepstudio.TurnStreamBody{
 		ConversationID: "conv_123",
 		Kind:           "chat",

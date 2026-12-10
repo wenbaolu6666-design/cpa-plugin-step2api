@@ -220,6 +220,7 @@ func fitPlaygroundChatRequest(
 	baseSystem string,
 	toolProtocol string,
 	maxBodyBytes int,
+	messages []translator.ChatMessage,
 ) stepstudio.PlaygroundChatRequest {
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = maxStudioRequestBodyBytes
@@ -294,7 +295,11 @@ func fitPlaygroundChatRequest(
 	}
 
 	for attempt := 0; attempt < 8; attempt++ {
-		chatReq.Content = translator.TruncateUTF8HeadTail(origContent, contentBudget)
+		if len(messages) > 0 {
+			chatReq.Content, _ = translator.RenderTranscriptWithin(messages, contentBudget)
+		} else {
+			chatReq.Content = translator.TruncateUTF8HeadTail(origContent, contentBudget)
+		}
 		if strings.TrimSpace(chatReq.Content) == "" {
 			chatReq.Content = "…"
 		}
@@ -533,9 +538,12 @@ func startPlaygroundWithFallback(
 	rawPayload []byte,
 	baseReq stepstudio.PlaygroundChatRequest,
 	extracted *translator.ExtractedRequest,
+	turnMessages []translator.ChatMessage,
 	budget time.Duration,
 ) (<-chan stepstudio.StudioEvent, <-chan error, error) {
-	fitted := fitPlaygroundChatRequest(convID, baseReq, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes)
+	emitRequestDiag(rawPayload, extracted, baseReq.Content)
+	fitted := fitPlaygroundChatRequest(convID, baseReq, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes, turnMessages)
+	emitFitDiag("primary", convID, baseReq.Content, fitted, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes)
 	eventsCh, errCh, err := streamWithConcurrencyRetry(ctx, client, convID, fitted, budget)
 	if err != nil && isSafetyReviewError(err) {
 		select {
@@ -551,19 +559,22 @@ func startPlaygroundWithFallback(
 			}
 			softReq := baseReq
 			softReq.EnableWebSearch = false
-			softReq = fitPlaygroundChatRequest(convID, softReq, "", soft, 300*1024)
+			softReq = fitPlaygroundChatRequest(convID, softReq, "", soft, 300*1024, turnMessages)
+			emitFitDiag("soft-protocol", convID, baseReq.Content, softReq, "", soft, 300*1024)
 			eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, softReq, budget)
 		}
 	}
 	if err != nil && isInvalidBodyError(err) {
 		retryReq := baseReq
 		retryReq.EnableWebSearch = false
-		retryReq = fitPlaygroundChatRequest(convID, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024)
+		retryReq = fitPlaygroundChatRequest(convID, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024, turnMessages)
+		emitFitDiag("invalid-body-450k", convID, baseReq.Content, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024)
 		eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, retryReq, budget)
 		if err != nil && isInvalidBodyError(err) {
 			retryReq2 := baseReq
 			retryReq2.EnableWebSearch = false
-			retryReq2 = fitPlaygroundChatRequest(convID, retryReq2, "", extracted.ToolProtocol, 150*1024)
+			retryReq2 = fitPlaygroundChatRequest(convID, retryReq2, "", extracted.ToolProtocol, 150*1024, turnMessages)
+			emitFitDiag("invalid-body-150k", convID, baseReq.Content, retryReq2, "", extracted.ToolProtocol, 150*1024)
 			eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, retryReq2, budget)
 		}
 	}
@@ -593,7 +604,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 		cancel()
 		return nil, slotErr
 	}
-	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted)
+	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted, conversationSessionKey(req.Metadata, authFile, model.ID))
 	if err != nil {
 		cancel()
 		releaseSlot()
@@ -720,7 +731,7 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 			releaseSlot()
 		}
 	}()
-	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted)
+	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted, conversationSessionKey(req.Metadata, authFile, model.ID))
 	if err != nil {
 		if !isConcurrencyLimitError(err) {
 			p.noteStudioUpstreamFailure(model.ID, err)
