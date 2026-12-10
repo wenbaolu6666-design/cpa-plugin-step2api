@@ -611,7 +611,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 		streamID = uuid.NewString()
 	}
 
-	trans := translator.NewStreamTranslator(model.Alias())
+	trans := translator.NewStreamTranslator(p.Config().ModelPrefix + model.Alias())
 	p.rememberFreshToken(token, client.GetToken(), webID, authFile)
 	trans.SetTools(extracted.Tools)
 
@@ -939,7 +939,7 @@ eventLoop:
 		"id":      "chatcmpl-" + uuid.NewString()[:8],
 		"object":  "chat.completion",
 		"created": time.Now().Unix(),
-		"model":   model.Alias(),
+		"model":   p.Config().ModelPrefix + model.Alias(),
 		"choices": []map[string]any{
 			{
 				"index":         0,
