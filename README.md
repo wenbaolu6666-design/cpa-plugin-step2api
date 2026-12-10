@@ -19,7 +19,7 @@
   Changelog: <a href="CHANGELOG.md">CHANGELOG.md</a>
 </p>
 
-把阶跃星辰 AI Studio 的网页会话接进 CLIProxyAPI：一个账号池、一条 OpenAI 兼容接口，就能用上
+Step Studio（原 Step2API）把阶跃星辰 AI Studio 的网页会话接进 CLIProxyAPI：一个账号池、一条 OpenAI 兼容接口，就能用上
 `step-5-preview`、`step-3.7-flash` 等模型，并保留流式输出、思维链、工具调用、图片输入和用量统计。
 
 > [!WARNING]
@@ -98,9 +98,9 @@ Studio 目录快照中的思考档位如下。客户端传入模型没有的高�
 
 ### 在 EasyCLIProxyAPI 添加账号
 
-1. 打开 EasyCLIProxyAPI 的 OAuth 登录页，选择 **Step Studio → 添加账号**。
-2. 在官方 Studio 登录窗口完成授权。若软件没有自动打开浏览器，从授权弹窗点击 **打开授权链接**。
-3. 返回客户端等待成功提示。CPA 保存凭据，并在访问令牌临近到期时尝试后台续期。
+1. 在 EasyCLIProxyAPI 的 **本地插件 → Step Studio** 点击 **账号授权**，或在 **OAuth 登录 → Step Studio** 点击 **添加账号**。
+2. 在官方 Studio 窗口完成登录。如果浏览器设为手动打开，可在授权弹窗点 **打开授权链接**。
+3. 返回客户端等待成功提示。CPA 保存凭据，并在访问令牌临近到期时尝试后台续期。同一账号再次登录时沿用原凭据文件和设置。
 
 已有的 `oauth/step2api-*.json` 凭据可以继续使用。刷新令牌已失效时，从同一个入口重新授权。若要导入自己的现有 Studio 凭据，可在 CPA 的凭据目录放入 JSON 文件，例如
 

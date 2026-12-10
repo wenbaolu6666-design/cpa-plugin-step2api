@@ -236,6 +236,6 @@ jobs:
             gh release edit "$RELEASE_TAG" --notes-file "$NOTES" --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$RELEASE_TAG" "${packages[@]}" checksums.txt \
-              --target "$GITHUB_SHA" --title "$RELEASE_TAG - Step2API Plugin Release" \
+              --target "$GITHUB_SHA" --title "$RELEASE_TAG - Step Studio" \
               --notes-file "$NOTES" --latest --repo "$GITHUB_REPOSITORY"
           fi

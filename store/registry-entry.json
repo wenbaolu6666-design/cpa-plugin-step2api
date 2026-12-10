@@ -3,7 +3,7 @@
   "name": "Step Studio",
   "description": "Connects StepFun AI Studio Playground and Task models to CLIProxyAPI with streaming, image input, OAuth sign-in, and background token refresh.",
   "author": "wenbaolu6666-design",
-  "version": "1.0.73",
+  "version": "1.0.74",
   "license": "MIT",
   "tags": [
     "Provider",
