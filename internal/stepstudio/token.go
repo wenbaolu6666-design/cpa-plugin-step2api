@@ -1,6 +1,7 @@
 package stepstudio
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,7 +72,9 @@ func ParseJWTClaims(jwtStr string) (map[string]any, error) {
 	}
 
 	var claims map[string]any
-	if err := json.Unmarshal(data, &claims); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&claims); err != nil {
 		return nil, fmt.Errorf("unmarshal jwt claims: %w", err)
 	}
 	return claims, nil
@@ -96,6 +100,33 @@ func GetTokenExpiration(jwtStr string) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// OasisAccountID returns the stable account ID across browser profiles.
+func OasisAccountID(token string) string {
+	access, _, err := SplitToken(token)
+	if err != nil {
+		return ""
+	}
+	claims, _ := ParseJWTClaims(access)
+	id := fmt.Sprint(claims["oasis_id"])
+	n, err := strconv.ParseUint(id, 10, 64)
+	if err != nil || n == 0 {
+		return ""
+	}
+	return strconv.FormatUint(n, 10)
+}
+
+// IsGuestToken reports the pre-login Oasis session created by Studio.
+func IsGuestToken(token string) bool {
+	access, _, err := SplitToken(token)
+	if err != nil {
+		return false
+	}
+	claims, _ := ParseJWTClaims(access)
+	mode, _ := claims["mode"].(json.Number)
+	activated, hasActivation := claims["activated"].(bool)
+	return mode == "1" && hasActivation && !activated
 }
 
 func ExtractDeviceID(jwtStr string) string {

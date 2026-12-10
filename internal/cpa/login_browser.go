@@ -2,6 +2,7 @@ package cpa
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -346,7 +347,7 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 		if len(names) > 0 {
 			p.browserLoginSetStatus(sessionID, "", "", func(session *BrowserLoginSession) { session.Cookies = names })
 		}
-		if cookieErr == nil && token != "" {
+		if cookieErr == nil && token != "" && !stepstudio.IsGuestToken(token) {
 			if loginCtx.Err() != nil || !p.isCurrentLogin(sessionID) {
 				return
 			}
@@ -506,7 +507,7 @@ func readStepFunCookies(ctx context.Context, client *http.Client, port int, page
 	var lastErr error
 	if browserWS := cdpBrowserWebSocket(ctx, client, port); browserWS != "" {
 		token, webid, names, err := cookiesFromTarget(ctx, browserWS, "Storage.getCookies")
-		if err == nil && token != "" {
+		if err == nil && token != "" && !stepstudio.IsGuestToken(token) {
 			return token, webid, names, nil
 		}
 		if err != nil {
@@ -559,7 +560,8 @@ func pickStepFunCookies(cookies []cdpCookie) (string, string, []string) {
 		if name == "" {
 			continue
 		}
-		if !strings.Contains(strings.ToLower(cookie.Domain), "stepfun") {
+		domain := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cookie.Domain)), ".")
+		if domain != "stepfun.com" && !strings.HasSuffix(domain, ".stepfun.com") {
 			continue
 		}
 		if !seen[cookie.Name] {
@@ -568,8 +570,9 @@ func pickStepFunCookies(cookies []cdpCookie) (string, string, []string) {
 		}
 		switch name {
 		case "oasis-token":
-			if strings.TrimSpace(cookie.Value) != "" {
-				token = cookie.Value
+			if candidate := strings.TrimSpace(cookie.Value); candidate != "" &&
+				(token == "" || stepstudio.IsGuestToken(token) || !stepstudio.IsGuestToken(candidate)) {
+				token = candidate
 			}
 		case "oasis-webid":
 			if strings.TrimSpace(cookie.Value) != "" {
@@ -639,6 +642,12 @@ func stepFunAccount(name, token, webid string) (AuthFilePayload, error) {
 	accName := strings.TrimSpace(name)
 	if accName != "" && !isSafeAccountID(accName) {
 		return AuthFilePayload{}, errors.New("invalid account name: path separators and reserved characters are not allowed")
+	}
+	if accName == "" {
+		if id := stepstudio.OasisAccountID(token); id != "" {
+			digest := sha256.Sum256([]byte(id))
+			accName = fmt.Sprintf("step-%x", digest[:12])
+		}
 	}
 	if accName == "" {
 		short := ""

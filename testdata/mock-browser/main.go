@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -29,6 +30,7 @@ func main() {
 		panic(err)
 	}
 	address := listener.Addr().String()
+	startedAt := time.Now()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/json/list", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, "[]")
@@ -50,9 +52,13 @@ func main() {
 		if readErr := conn.ReadJSON(&call); readErr != nil || call.Method != "Storage.getCookies" {
 			return
 		}
+		token := os.Getenv("STEP2API_TEST_BROWSER_TOKEN")
+		if guest := os.Getenv("STEP2API_TEST_BROWSER_GUEST"); guest != "" && time.Since(startedAt) < 2*time.Second {
+			token = guest
+		}
 		cookies := []map[string]string{
-			{"name": "Oasis-Token", "value": os.Getenv("STEP2API_TEST_BROWSER_TOKEN"), "domain": ".stepfun.com"},
-			{"name": "Oasis-Webid", "value": "login-browser-identity", "domain": ".stepfun.com"},
+			{"name": "Oasis-Token", "value": token, "domain": ".stepfun.com"},
+			{"name": "Oasis-Webid", "value": filepath.Base(profile), "domain": ".stepfun.com"},
 		}
 		_ = conn.WriteJSON(map[string]any{"id": call.ID, "result": map[string]any{"cookies": cookies}})
 	})

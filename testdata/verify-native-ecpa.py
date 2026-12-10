@@ -18,9 +18,9 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
-def oasis(access_seconds):
+def oasis(access_seconds, **extra):
     def jwt(seconds):
-        claims = json.dumps({"exp": int(time.time()) + seconds}).encode()
+        claims = json.dumps({"exp": int(time.time()) + seconds, **extra}).encode()
         encoded = base64.urlsafe_b64encode(claims).rstrip(b"=").decode()
         return f"eyJhbGciOiJub25lIn0.{encoded}.test"
 
@@ -87,6 +87,24 @@ class StudioStub(BaseHTTPRequestHandler):
         if self.path.endswith("/RefreshToken"):
             self.refreshes.append((self.headers.get("Oasis-Webid"), self.headers.get("Cookie")))
             self.reply(json.dumps({"token": self.updated_token}).encode())
+        elif self.path.endswith("/QueryStudioRateLimit"):
+            self.reply(json.dumps({
+                "free_rate": 0.62,
+                "five_hour_usage_left_rate": 0.5,
+                "five_hour_usage_reset_time": "1798282800",
+                "weekly_usage_left_rate": 0.7,
+                "weekly_usage_reset_time": "1798582800",
+                "credit_rate_limit": {
+                    "subscription_credit_left_rate": 0.8,
+                    "subscription_credit_reset_time": "1798282800",
+                },
+            }).encode())
+        elif self.path.endswith("/GetStepPlanStatus"):
+            self.reply(json.dumps({
+                "status": 0,
+                "subscription": {"name": "Plus", "auto_renew": True, "expired_at": "1798286035"},
+                "next_renew": {"next_deduct_at": "1798286035"},
+            }).encode())
         elif self.path.endswith("/GetStudioPlaygroundConfig"):
             models = self.catalog_rows(["step-5", "step-5-preview", "step-3.7-flash", "step-3.5-flash-2603"])
             self.reply(json.dumps({"chat": {"models": models}, "asr": {"models": [{"model": "fixture-asr"}]}}).encode())
@@ -161,7 +179,8 @@ def wait_for(description, predicate, timeout=35):
 
 
 def main(core, plugin, browser):
-    browser_token = oasis(1800)
+    browser_token = oasis(1800, oasis_id=9007199254740993, mode=2, activated=True)
+    guest_token = oasis(1800, oasis_id=9007199254740994, mode=1, activated=False)
     with tempfile.TemporaryDirectory(prefix="step2api-e2e-") as temp, ThreadingHTTPServer(("127.0.0.1", 0), StudioStub) as studio:
         work = Path(temp)
         plugin_dir = work / "plugins/linux/amd64"
@@ -208,7 +227,8 @@ plugins:
         log = work / "host.log"
         with log.open("w") as log_stream, subprocess.Popen(
             [core, "-config", str(config)], cwd=work, stdout=log_stream, stderr=subprocess.STDOUT,
-            env={**os.environ, "STEP2API_TEST_BROWSER_TOKEN": browser_token},
+            env={**os.environ, "STEP2API_TEST_BROWSER_TOKEN": browser_token,
+                 "STEP2API_TEST_BROWSER_GUEST": guest_token},
         ) as host:
             def request(path, *, management=False, data=None):
                 credential = "fixture-management" if management else "fixture-api"
@@ -240,6 +260,9 @@ plugins:
                     status = request(status_path, management=True)
                     assert status["status"] != "error", status
                     return status["status"] == "ok"
+                time.sleep(0.8)
+                assert request(status_path, management=True)["status"] == "wait", "guest session was accepted"
+                assert list(auth_dir.glob("*.json")) == [old]
                 wait_for("standard ECPA login completion", login_complete)
                 credentials = list(auth_dir.glob("*.json"))
                 assert len(credentials) == 2, [file.name for file in credentials]
@@ -257,7 +280,29 @@ plugins:
                     raise AssertionError("old account page is still served")
                 except HTTPError as err:
                     assert err.code == 404
-                print("PASS: standard host login starts the browser fixture and persists one credential", flush=True)
+                print("PASS: manual browser launch ignores the guest session and persists one signed-in credential", flush=True)
+
+                persisted["note"] = "preserve this account note"
+                new.write_text(json.dumps(persisted))
+                previous_webid = persisted["web_id"]
+                start = request("/v8/management/oauth/auth-url?provider=step2api&browser=default", management=True)
+                assert "/v0/resource/plugins/step2api/login/" in start["url"]
+                status_path = "/v8/management/oauth/status?" + urlencode({"state": start["state"]})
+                wait_for("automatic ECPA login without visiting the loopback URL", login_complete)
+                assert set(auth_dir.glob("*.json")) == {old, new}, "same account created a duplicate"
+                after_login = json.loads(new.read_text())
+                assert after_login["note"] == "preserve this account note" and after_login["web_id"] != previous_webid
+                print("PASS: automatic login opens only Studio and relogin updates the existing credential", flush=True)
+
+                row = next(row for row in request("/v8/management/credentials", management=True)["files"]
+                           if row.get("name") == new.name)
+                quota = request("/v8/management/plugins/step2api/quota", management=True,
+                                data={"auth_index": row["auth_index"]})
+                windows = quota["groups"][0]["buckets"]
+                assert len(windows) == 4 and all(window.get("resetTime") for window in windows)
+                assert quota["subscription"]["plan"] == "Plus"
+                assert "有效期至" in windows[-1]["description"] and "下次扣费" in windows[-1]["description"]
+                print("PASS: real quota response retains all fixture windows, reset dates, plan and expiration", flush=True)
 
                 advertised = {model["id"] for model in request("/v1/models")["data"] if model["id"].startswith("step2api/")}
                 expected = {"step2api/" + model + "-" + mode for mode, models in (

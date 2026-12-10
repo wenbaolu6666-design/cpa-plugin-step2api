@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginapi"
+	"github.com/WenPaul/cpa-plugin-step2api/internal/stepstudio"
 	"github.com/google/uuid"
 )
 
@@ -22,9 +25,8 @@ type authLoginSession struct {
 	startErr  string
 }
 
-// Start returns a short-lived loopback URL because Studio exposes a browser
-// sign-in. ECPA opens the URL on an explicit user action and polls the standard
-// host OAuth endpoint. The loopback handler only launches the isolated window.
+// The local desktop can launch Studio directly. Keep the single-use loopback
+// link for clients that ask to open the authorization manually.
 func (p *Plugin) handleAuthLoginStart(raw []byte) (any, error) {
 	var req rpcAuthLoginStartRequest
 	if len(raw) > 0 {
@@ -44,7 +46,15 @@ func (p *Plugin) handleAuthLoginStart(raw []byte) (any, error) {
 	expiresAt, _ := ctx.Deadline()
 	session := &authLoginSession{state: uuid.NewString(), expiresAt: expiresAt, ctx: ctx, cancel: cancel}
 	address := listener.Addr().String()
+	browser, _ := req.Metadata["browser"].(string)
+	browser = strings.ToLower(strings.TrimSpace(browser))
+	autoOpen := browser != "" && browser != "none" && fmt.Sprint(req.Metadata["auto_open"]) != "false"
 	path := "/login/" + session.state
+	if autoOpen {
+		// ECPA leaves plugin resource links alone. The plugin already opens
+		// the isolated Studio window, so the desktop must not open this link.
+		path = "/v0/resource/plugins/" + PluginID + path
+	}
 
 	p.loginStateMu.Lock()
 	if previous := p.authLogin; previous != nil {
@@ -82,6 +92,9 @@ func (p *Plugin) handleAuthLoginStart(raw []byte) (any, error) {
 		defer stop()
 		_ = server.Serve(listener)
 	}()
+	if autoOpen {
+		_ = p.openStudioLogin(session) // surfaced by the next status poll
+	}
 	return pluginapi.AuthLoginStartResponse{
 		Provider: OAuthProviderID, URL: "http://" + address + path, State: session.state, ExpiresAt: expiresAt,
 	}, nil
@@ -136,19 +149,9 @@ func (p *Plugin) handleAuthLoginPoll(raw []byte) (any, error) {
 			break
 		}
 		payload := *snapshot.Account
-		fileName, err := accountFilename(payload.AccountID)
+		fileName, metadata, err := matchLoginCredential(strings.TrimSpace(req.Host.AuthDir), &payload)
 		if err != nil {
 			return nil, err
-		}
-		var metadata map[string]any
-		if authDir := strings.TrimSpace(req.Host.AuthDir); authDir != "" {
-			if root, name, openErr := openAccountFile(authDir, payload.AccountID); openErr == nil {
-				defer root.Close()
-				if raw, readErr := root.ReadFile(name); readErr == nil {
-					_ = json.Unmarshal(raw, &metadata)
-					payload.Disabled, _ = metadata["disabled"].(bool)
-				}
-			}
 		}
 		return pluginapi.AuthLoginPollResponse{
 			Status: pluginapi.AuthLoginStatusSuccess, Message: "Studio 授权成功",
@@ -158,4 +161,66 @@ func (p *Plugin) handleAuthLoginPoll(raw []byte) (any, error) {
 		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: snapshot.Message}, nil
 	}
 	return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusPending, Message: snapshot.Message}, nil
+}
+
+// Keep an existing file and its preferences when the same upstream account
+// signs in again from a different temporary browser profile.
+func matchLoginCredential(authDir string, payload *AuthFilePayload) (string, map[string]any, error) {
+	fileName, err := accountFilename(payload.AccountID)
+	if err != nil || authDir == "" {
+		return fileName, nil, err
+	}
+	root, err := os.OpenRoot(authDir)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+
+	accountID := stepstudio.OasisAccountID(payload.OasisToken)
+	names := []string{fileName}
+	if accountID != "" {
+		dir, err := root.Open(".")
+		if err != nil {
+			return "", nil, err
+		}
+		entries, err := dir.Readdirnames(-1)
+		_ = dir.Close()
+		if err != nil {
+			return "", nil, err
+		}
+		slices.Sort(entries)
+		for _, name := range entries {
+			if name != fileName && strings.HasPrefix(name, "step2api-") && strings.HasSuffix(name, ".json") {
+				names = append(names, name)
+			}
+		}
+	}
+
+	for _, name := range names {
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		raw, err := root.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		var metadata map[string]any
+		if json.Unmarshal(raw, &metadata) != nil {
+			continue
+		}
+		token, _ := metadata["oasis_token"].(string)
+		if accountID != "" && (stepstudio.IsGuestToken(token) || stepstudio.OasisAccountID(token) != accountID) {
+			continue
+		}
+		fileID := strings.TrimSuffix(strings.TrimPrefix(name, "step2api-"), ".json")
+		if validName, err := accountFilename(fileID); err != nil || validName != name {
+			continue
+		}
+		payload.AccountID = fileID
+		payload.Name, _ = metadata["name"].(string)
+		payload.Disabled, _ = metadata["disabled"].(bool)
+		return name, metadata, nil
+	}
+	return fileName, nil, nil
 }

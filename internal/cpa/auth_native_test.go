@@ -132,6 +132,36 @@ func TestHostLoginUsesOnlyTheRequestedSessionAndReturnsOneCredential(t *testing.
 	}
 }
 
+func TestSignedInStudioAccountKeepsItsLegacyFile(t *testing.T) {
+	dir := t.TempDir()
+	studioToken := func(id, device string) string {
+		claims := fmt.Sprintf("{\"exp\":%d,\"oasis_id\":%s,\"activated\":true,\"mode\":2,\"device_id\":%q}", time.Now().Add(time.Hour).Unix(), id, device)
+		jwt := "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".test"
+		return stepstudio.CombineToken(jwt, jwt)
+	}
+	for name, id := range map[string]string{"earlier-other": "9007199254740992", "legacy": "9007199254740993"} {
+		path := filepath.Join(dir, "step2api-"+name+".json")
+		entry := map[string]any{
+			"account_id": name, "oasis_token": studioToken(id, "old-device"),
+			"name": "given name", "note": "my note", "disabled": true,
+		}
+		if err := os.WriteFile(path, mustJSON(t, entry), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload, err := stepFunAccount("", studioToken("9007199254740993", "new-device"), "new-device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, metadata, err := matchLoginCredential(dir, &payload)
+	if err != nil || name != "step2api-legacy.json" {
+		t.Fatalf("re-login selected %q: %v", name, err)
+	}
+	if payload.AccountID != "legacy" || payload.Name != "given name" || !payload.Disabled || metadata["note"] != "my note" {
+		t.Fatal("re-login did not preserve the existing credential and its settings")
+	}
+}
+
 func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	data, err := json.Marshal(value)

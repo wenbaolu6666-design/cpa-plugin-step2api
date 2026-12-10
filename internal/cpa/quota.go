@@ -42,8 +42,8 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("no Oasis-Token found for credential %s", req.AuthID)
 	}
 
-	if strings.HasPrefix(token, "sample_") || strings.HasPrefix(token, "test_") {
-		return p.buildFallbackQuota(token), nil
+	if stepstudio.IsGuestToken(token) {
+		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("此凭据是 Studio 游客会话，请在 Studio 窗口完成账号登录")
 	}
 
 	// 1. Refresh token if expired or near expiration
@@ -79,148 +79,104 @@ func (p *Plugin) handleQuotaFetch(raw []byte) (any, error) {
 		}
 	}
 
-	planStatus, _ := client.GetStepPlanStatus(fetchCtx)
+	if errRate != nil {
+		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("未能获取 Studio 额度: %w", errRate)
+	}
+	planStatus, errPlan := client.GetStepPlanStatus(fetchCtx)
 
-	// If rateLimit successfully fetched:
-	if errRate == nil && rateLimit != nil {
-		hasPlan := planStatus != nil && planStatus.Subscription != nil && planStatus.Subscription.Name != ""
-		planName := "免费版"
-		tierName := "免费用户"
-		if hasPlan {
-			planName = planStatus.Subscription.Name
-			tierName = planName + " (Token Plan)"
-		}
+	hasPlan := planStatus != nil && planStatus.Subscription != nil && planStatus.Subscription.Name != ""
+	planName := ""
+	tierName := ""
+	if errPlan == nil {
+		planName = "免费版"
+		tierName = "免费用户"
+	}
+	if hasPlan {
+		planName = planStatus.Subscription.Name
+		tierName = planName + " (Token Plan)"
+	}
 
-		resp := pluginapi.QuotaFetchResponse{
-			Subscription: &pluginapi.QuotaSubscription{
-				Plan:     planName,
-				TierName: tierName,
-				TierID:   planName,
-			},
-		}
+	resp := pluginapi.QuotaFetchResponse{
+		Subscription: &pluginapi.QuotaSubscription{
+			Plan:     planName,
+			TierName: tierName,
+			TierID:   planName,
+		},
+	}
 
-		// 仅展示 AI Studio（网页会话）自身周期窗口额度，标题携带周期词以触发客户端渲染窗口用量与预测面板
-		cstZone := time.FixedZone("CST", 8*3600)
-		var studioBuckets []pluginapi.QuotaBucket
-		now := time.Now().In(cstZone)
-		nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, cstZone)
+	// 仅展示 AI Studio（网页会话）自身周期窗口额度，标题携带周期词以触发客户端渲染窗口用量与预测面板
+	cstZone := time.FixedZone("CST", 8*3600)
+	var studioBuckets []pluginapi.QuotaBucket
+	now := time.Now().In(cstZone)
+	nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, cstZone)
 
-		if rateLimit.FiveHourUsageResetTime != "" && rateLimit.FiveHourUsageResetTime != "0" {
-			if sec, err := strconv.ParseInt(rateLimit.FiveHourUsageResetTime, 10, 64); err == nil && sec > 0 {
-				studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
-					Window:            "5 小时限额",
-					RemainingFraction: math.Max(0, math.Min(1, rateLimit.FiveHourUsageLeftRate)),
-					ResetTime:         time.Unix(sec, 0).In(cstZone).Format(time.RFC3339),
-				})
-			}
-		}
-
-		if rateLimit.WeeklyUsageResetTime != "" && rateLimit.WeeklyUsageResetTime != "0" {
-			if sec, err := strconv.ParseInt(rateLimit.WeeklyUsageResetTime, 10, 64); err == nil && sec > 0 {
-				studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
-					Window:            "周限额",
-					RemainingFraction: math.Max(0, math.Min(1, rateLimit.WeeklyUsageLeftRate)),
-					ResetTime:         time.Unix(sec, 0).In(cstZone).Format(time.RFC3339),
-				})
-			}
-		}
-
-		studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
-			Window:            "Studio 月度免费额度",
-			RemainingFraction: math.Max(0, math.Min(1, rateLimit.FreeRate)),
-			ResetTime:         nextMonth.Format(time.RFC3339),
-			Description:       "每月 1 日刷新 · 会话优先消耗",
-		})
-
-		studioPlanResetStr := ""
-		if rateLimit.CreditRateLimit != nil && rateLimit.CreditRateLimit.SubscriptionCreditResetTime != "" && rateLimit.CreditRateLimit.SubscriptionCreditResetTime != "0" {
-			if sec, err := strconv.ParseInt(rateLimit.CreditRateLimit.SubscriptionCreditResetTime, 10, 64); err == nil && sec > 0 {
-				studioPlanResetStr = time.Unix(sec, 0).In(cstZone).Format(time.RFC3339)
-			}
-		}
-		if hasPlan {
-			plusRemaining := 1.0
-			if rateLimit.CreditRateLimit != nil {
-				plusRemaining = math.Max(0, math.Min(1, rateLimit.CreditRateLimit.SubscriptionCreditLeftRate))
-			}
-			renewDesc := "自动续费已关闭"
-			if planStatus.Subscription.AutoRenew {
-				renewDesc = "自动续费已开启"
-			}
-			if planStatus.NextRenew != nil && planStatus.NextRenew.NextDeductAt != "" {
-				if sec, err := strconv.ParseInt(planStatus.NextRenew.NextDeductAt, 10, 64); err == nil && sec > 0 {
-					renewDesc += " · 下次扣费 " + time.Unix(sec, 0).In(cstZone).Format("01-02 15:04")
-				}
-			}
-			if planStatus.Subscription.ExpiredAt != "" && planStatus.Subscription.ExpiredAt != "0" {
-				if sec, err := strconv.ParseInt(planStatus.Subscription.ExpiredAt, 10, 64); err == nil && sec > 0 {
-					renewDesc += " · 有效期至 " + time.Unix(sec, 0).In(cstZone).Format("2006-01-02")
-				}
-			}
-			plusDesc := "Plus 待启用 · 免费额度用完后自动启用"
-			if rateLimit.FreeRate <= 0 {
-				plusDesc = fmt.Sprintf("套餐已用 %.0f%%", math.Round((1-plusRemaining)*100))
-			}
-			plusDesc += " · " + renewDesc
+	if rateLimit.FiveHourUsageResetTime != "" && rateLimit.FiveHourUsageResetTime != "0" {
+		if sec, err := strconv.ParseInt(rateLimit.FiveHourUsageResetTime, 10, 64); err == nil && sec > 0 {
 			studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
-				Window:            "Studio Plus 月度额度",
-				RemainingFraction: plusRemaining,
-				ResetTime:         studioPlanResetStr,
-				Description:       plusDesc,
+				Window:            "5 小时限额",
+				RemainingFraction: math.Max(0, math.Min(1, rateLimit.FiveHourUsageLeftRate)),
+				ResetTime:         time.Unix(sec, 0).In(cstZone).Format(time.RFC3339),
 			})
 		}
+	}
 
-		resp.Groups = append(resp.Groups, pluginapi.QuotaGroup{
-			Buckets: studioBuckets,
+	if rateLimit.WeeklyUsageResetTime != "" && rateLimit.WeeklyUsageResetTime != "0" {
+		if sec, err := strconv.ParseInt(rateLimit.WeeklyUsageResetTime, 10, 64); err == nil && sec > 0 {
+			studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
+				Window:            "周限额",
+				RemainingFraction: math.Max(0, math.Min(1, rateLimit.WeeklyUsageLeftRate)),
+				ResetTime:         time.Unix(sec, 0).In(cstZone).Format(time.RFC3339),
+			})
+		}
+	}
+
+	studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
+		Window:            "Studio 月度免费额度",
+		RemainingFraction: math.Max(0, math.Min(1, rateLimit.FreeRate)),
+		ResetTime:         nextMonth.Format(time.RFC3339),
+		Description:       "每月 1 日刷新 · 会话优先消耗",
+	})
+
+	studioPlanResetStr := ""
+	if rateLimit.CreditRateLimit != nil && rateLimit.CreditRateLimit.SubscriptionCreditResetTime != "" && rateLimit.CreditRateLimit.SubscriptionCreditResetTime != "0" {
+		if sec, err := strconv.ParseInt(rateLimit.CreditRateLimit.SubscriptionCreditResetTime, 10, 64); err == nil && sec > 0 {
+			studioPlanResetStr = time.Unix(sec, 0).In(cstZone).Format(time.RFC3339)
+		}
+	}
+	if hasPlan && rateLimit.CreditRateLimit != nil {
+		plusRemaining := math.Max(0, math.Min(1, rateLimit.CreditRateLimit.SubscriptionCreditLeftRate))
+		renewDesc := "自动续费已关闭"
+		if planStatus.Subscription.AutoRenew {
+			renewDesc = "自动续费已开启"
+		}
+		if planStatus.NextRenew != nil && planStatus.NextRenew.NextDeductAt != "" {
+			if sec, err := strconv.ParseInt(planStatus.NextRenew.NextDeductAt, 10, 64); err == nil && sec > 0 {
+				renewDesc += " · 下次扣费 " + time.Unix(sec, 0).In(cstZone).Format("01-02 15:04")
+			}
+		}
+		if planStatus.Subscription.ExpiredAt != "" && planStatus.Subscription.ExpiredAt != "0" {
+			if sec, err := strconv.ParseInt(planStatus.Subscription.ExpiredAt, 10, 64); err == nil && sec > 0 {
+				renewDesc += " · 有效期至 " + time.Unix(sec, 0).In(cstZone).Format("2006-01-02")
+			}
+		}
+		plusDesc := "Plus 待启用 · 免费额度用完后自动启用"
+		if rateLimit.FreeRate <= 0 {
+			plusDesc = fmt.Sprintf("套餐已用 %.0f%%", math.Round((1-plusRemaining)*100))
+		}
+		plusDesc += " · " + renewDesc
+		studioBuckets = append(studioBuckets, pluginapi.QuotaBucket{
+			Window:            "Studio Plus 月度额度",
+			RemainingFraction: plusRemaining,
+			ResetTime:         studioPlanResetStr,
+			Description:       plusDesc,
 		})
-
-		return resp, nil
 	}
 
-	return p.buildFallbackQuota(token), nil
-}
+	resp.Groups = append(resp.Groups, pluginapi.QuotaGroup{
+		Buckets: studioBuckets,
+	})
 
-func (p *Plugin) buildFallbackQuota(token string) pluginapi.QuotaFetchResponse {
-	access, refresh, _ := stepstudio.SplitToken(token)
-	accessExp := stepstudio.GetTokenExpiration(access)
-	refreshExp := stepstudio.GetTokenExpiration(refresh)
-	remFrac := 1.0
-	if !accessExp.IsZero() && time.Now().After(accessExp) {
-		remFrac = 0.0
-	}
-	resetTimeStr := ""
-	if !refreshExp.IsZero() {
-		resetTimeStr = refreshExp.Format(time.RFC3339)
-	}
-
-	return pluginapi.QuotaFetchResponse{
-		Subscription: &pluginapi.QuotaSubscription{
-			Plan:     "StepFun AI Studio",
-			TierName: "网页端会话凭据",
-		},
-		Groups: []pluginapi.QuotaGroup{
-			{
-				DisplayName: "StepFun 会话额度",
-				Buckets: []pluginapi.QuotaBucket{
-					{
-						Window:            "会话有效期",
-						RemainingFraction: remFrac,
-						ResetTime:         resetTimeStr,
-						Description:       "自动续期保障中",
-					},
-				},
-			},
-		},
-		Summary: []pluginapi.QuotaMetric{
-			{
-				Key:    "status",
-				Label:  "凭据状态",
-				Value:  1,
-				Unit:   "正常",
-				Format: "number",
-			},
-		},
-	}
+	return resp, nil
 }
 
 func (p *Plugin) saveTokenToDisk(fpath, token, webID string) {
