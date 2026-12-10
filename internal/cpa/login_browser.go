@@ -41,6 +41,14 @@ const (
 	browserLoginSuccess   = "success"
 	browserLoginError     = "error"
 	browserLoginCancelled = "cancelled"
+
+	browserHandoffTimeout = 8 * time.Second
+)
+
+const (
+	browserLauncherRunning uint32 = iota
+	browserLauncherHandedOff
+	browserLauncherExited
 )
 
 // FindLocalBrowser locates Chrome / Chromium / Edge / Brave on this machine.
@@ -235,21 +243,31 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 		p.browserLoginSetStatus(sessionID, browserLoginError, "启动浏览器失败: "+err.Error(), nil)
 		return
 	}
-	var exited atomic.Bool
+	var launcherState atomic.Uint32
 	waitDone := make(chan struct{})
 	go func() {
-		_ = cmd.Wait()
-		exited.Store(true)
+		err := cmd.Wait()
+		// Chromium can relaunch without elevation on Windows. Its original
+		// process exits successfully before the replacement exposes DevTools.
+		if runtime.GOOS == "windows" && err == nil {
+			launcherState.Store(browserLauncherHandedOff)
+		} else {
+			launcherState.Store(browserLauncherExited)
+		}
 		close(waitDone)
 	}()
 
-	closeBrowser := func(pageWS string) {
-		if pageWS != "" {
+	debugPort, browserWS, err := waitForDevToolsPort(loginCtx, profileDir, &launcherState)
+	defer func() {
+		closeBrowser := func() {
 			closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = cdpCloseBrowser(closeCtx, pageWS)
-			closeCancel()
+			defer closeCancel()
+			_ = cdpCloseBrowser(closeCtx, browserWS)
 		}
-		if !exited.Load() && cmd.Process != nil {
+		if browserWS != "" {
+			closeBrowser()
+		}
+		if launcherState.Load() == browserLauncherRunning {
 			if runtime.GOOS == "windows" {
 				_ = exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
 			}
@@ -259,17 +277,28 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 		case <-waitDone:
 		case <-time.After(3 * time.Second):
 		}
-	}
-	defer closeBrowser("")
-
-	debugPort, err := waitForDevToolsPort(loginCtx, profileDir, &exited)
+		// A cancellation during startup can race with the Windows handoff.
+		if browserWS == "" && loginCtx.Err() != nil && launcherState.Load() == browserLauncherHandedOff {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), browserHandoffTimeout)
+			defer cleanupCancel()
+			_, browserWS, _ = waitForDevToolsPort(cleanupCtx, profileDir, &launcherState)
+			if browserWS != "" {
+				closeBrowser()
+			}
+		}
+	}()
 	if err != nil {
-		p.browserLoginSetStatus(sessionID, browserLoginError, err.Error(), nil)
+		if ctx.Err() != nil {
+			p.browserLoginSetStatus(sessionID, browserLoginCancelled, "登录已取消", nil)
+		} else {
+			p.browserLoginSetStatus(sessionID, browserLoginError, err.Error(), nil)
+		}
 		return
 	}
 
 	httpClient := &http.Client{Timeout: 3 * time.Second}
 	var pageWS string
+	var unavailableSince time.Time
 	for {
 		if !p.isCurrentLogin(sessionID) {
 			p.browserLoginSetStatus(sessionID, browserLoginCancelled, "登录已取消", nil)
@@ -281,19 +310,29 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 			} else {
 				p.browserLoginSetStatus(sessionID, browserLoginError, "等待登录超时，已关闭无痕窗口", nil)
 			}
-			closeBrowser(pageWS)
 			return
 		}
-		if exited.Load() {
+		if launcherState.Load() == browserLauncherExited {
 			p.browserLoginSetStatus(sessionID, browserLoginError, "浏览器窗口已关闭，登录未完成", nil)
 			return
 		}
 
 		targets, err := listCDPTargets(loginCtx, httpClient, debugPort)
 		if err != nil {
-			time.Sleep(400 * time.Millisecond)
+			if unavailableSince.IsZero() {
+				unavailableSince = time.Now()
+			}
+			if launcherState.Load() == browserLauncherHandedOff && time.Since(unavailableSince) >= 3*time.Second {
+				p.browserLoginSetStatus(sessionID, browserLoginError, "浏览器窗口已关闭，登录未完成", nil)
+				return
+			}
+			select {
+			case <-loginCtx.Done():
+			case <-time.After(400 * time.Millisecond):
+			}
 			continue
 		}
+		unavailableSince = time.Time{}
 		for i := range targets {
 			target := &targets[i]
 			if target.Type == "page" && target.WebSocketDebuggerURL != "" {
@@ -322,7 +361,6 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 					session.Account = &payload
 				})
 			}
-			closeBrowser(pageWS)
 			return
 		}
 
@@ -382,26 +420,34 @@ type cdpCookie struct {
 	Secure   bool    `json:"secure"`
 }
 
-func waitForDevToolsPort(ctx context.Context, profileDir string, exited *atomic.Bool) (int, error) {
+func waitForDevToolsPort(ctx context.Context, profileDir string, launcherState *atomic.Uint32) (int, string, error) {
 	portFile := filepath.Join(profileDir, "DevToolsActivePort")
+	var handoffDeadline time.Time
 	for {
-		if err := ctx.Err(); err != nil {
-			return 0, errors.New("等待浏览器调试端口超时")
+		if ctx.Err() != nil {
+			return 0, "", errors.New("等待浏览器调试端口超时")
 		}
-		if exited.Load() {
-			return 0, errors.New("浏览器窗口启动后立即退出，请确认本机浏览器可以正常打开")
+		switch launcherState.Load() {
+		case browserLauncherExited:
+			return 0, "", errors.New("浏览器窗口启动后立即退出，请确认本机浏览器可以正常打开")
+		case browserLauncherHandedOff:
+			if handoffDeadline.IsZero() {
+				handoffDeadline = time.Now().Add(browserHandoffTimeout)
+			}
 		}
 		if data, err := os.ReadFile(portFile); err == nil {
-			line, _, hasNewline := strings.Cut(string(data), "\n")
-			if hasNewline {
-				if port, convErr := strconv.Atoi(strings.TrimSpace(line)); convErr == nil && port > 0 && port <= 65535 {
-					return port, nil
+			line, path, hasNewline := strings.Cut(string(data), "\n")
+			if port, convErr := strconv.Atoi(strings.TrimSpace(line)); hasNewline && convErr == nil && port > 0 && port <= 65535 {
+				if path = strings.TrimSpace(path); strings.HasPrefix(path, "/") {
+					return port, fmt.Sprintf("ws://127.0.0.1:%d%s", port, path), nil
 				}
 			}
 		}
+		if !handoffDeadline.IsZero() && time.Now().After(handoffDeadline) {
+			return 0, "", errors.New("浏览器启动进程已退出，未能连接授权窗口")
+		}
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
 	}

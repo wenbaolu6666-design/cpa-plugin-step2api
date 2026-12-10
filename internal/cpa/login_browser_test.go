@@ -1,13 +1,49 @@
 package cpa
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginapi"
 )
+
+func TestDevToolsPortAfterBrowserLauncherHandoff(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var state atomic.Uint32
+	state.Store(browserLauncherHandedOff)
+
+	type result struct {
+		port     int
+		endpoint string
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		port, endpoint, err := waitForDevToolsPort(ctx, dir, &state)
+		done <- result{port, endpoint, err}
+	}()
+	select {
+	case got := <-done:
+		t.Fatalf("startup ended before the replacement browser reported its port: %+v", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	data := []byte("12345\n/devtools/browser/test-session\n")
+	if err := os.WriteFile(filepath.Join(dir, "DevToolsActivePort"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || got.port != 12345 || got.endpoint != "ws://127.0.0.1:12345/devtools/browser/test-session" {
+		t.Fatalf("unexpected startup result: %+v", got)
+	}
+}
 
 func TestPickStepFunCookies(t *testing.T) {
 	cookies := []cdpCookie{
