@@ -13,7 +13,7 @@ const (
 	OAuthProviderID = PluginID
 )
 
-var Version = "1.0.74"
+var Version = "1.0.75"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`
