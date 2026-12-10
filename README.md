@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" width="112" height="112" alt="Step2API logo">
+  <img src="assets/logo.png" width="112" height="112" alt="Step Studio logo">
 </p>
 
-<h1 align="center">Step2API</h1>
+<h1 align="center">Step Studio</h1>
 
 <p align="center">
   StepFun AI Studio（studio.stepfun.com）原生 CLIProxyAPI 插件
@@ -19,7 +19,7 @@
   Changelog: <a href="CHANGELOG.md">CHANGELOG.md</a>
 </p>
 
-把阶跃星辰 AI Studio 的网页会话接进 CLIProxyAPI：一个账号池、一条 OpenAI 兼容接口，就能用上
+Step Studio（原 Step2API）把阶跃星辰 AI Studio 的网页会话接进 CLIProxyAPI：一个账号池、一条 OpenAI 兼容接口，就能用上
 `step-5-preview`、`step-3.7-flash` 等模型，并保留流式输出、思维链、工具调用、图片输入和用量统计。
 
 > [!WARNING]
@@ -28,7 +28,7 @@
 
 ## 这个插件解决什么
 
-| 需求 | Step2API 的做法 |
+| 需求 | Step Studio 的做法 |
 | --- | --- |
 | 用 Studio 的网页会话直接调模型 | 复用 `Oasis-Token`（Access + Refresh JWT），不依赖浏览器驱动或重型虚拟机 |
 | 不想手动复制 Cookie | 官方登录：独立无痕窗口 + 自动抓取凭据，登录完即可用 |
@@ -68,7 +68,7 @@
 
 ### 在 EasyCLIProxyAPI 添加账号
 
-1. 打开 EasyCLIProxyAPI 的 OAuth 登录页，选择 **Step2API → 添加账号**。
+1. 打开 EasyCLIProxyAPI 的 OAuth 登录页，选择 **Step2API → 添加账号**（已发布的 v1.0.73 中，界面仍使用旧名称）。
 2. 在官方 Studio 登录窗口完成授权。若软件没有自动打开浏览器，从授权弹窗点击 **打开授权链接**。
 3. 返回客户端等待成功提示。CPA 保存凭据，并在访问令牌临近到期时尝试后台续期。
 
