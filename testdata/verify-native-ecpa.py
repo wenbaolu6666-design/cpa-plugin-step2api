@@ -327,7 +327,7 @@ plugins:
                 updated_config = config.read_text() + """
       playground_thinking: true
       playground_effort: auto
-      playground_web_search: false
+      playground_web_search: "false"
       playground_temperature: 0
       playground_top_p: 0.45
       playground_max_tokens: 321
@@ -365,6 +365,23 @@ plugins:
                 }
                 assert {k for k in fields if k.startswith("task_")} == {"task_thinking", "task_effort"}
                 assert "auto" in fields["playground_effort"]["enum_values"]
+                for name in ("playground_thinking", "playground_web_search", "task_thinking"):
+                    assert fields[name]["type"] == "enum" and fields[name]["enum_values"] == ["inherit", "true", "false"]
+                if schema_output := os.environ.get("STEP2API_SCHEMA_OUTPUT"):
+                    Path(schema_output).write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+                options_url = "/v8/management/config/plugins/configs/step2api"
+                old_config = request(options_url, management=True)
+                changed = dict(old_config, task_thinking="inherit", task_effort="low", default_thinking=True)
+                raw_options = Request(url + options_url, method="PUT", headers={
+                    "Authorization": "Bearer fixture-management", "Content-Type": "application/json",
+                }, data=json.dumps(changed).encode())
+                with urlopen(raw_options, timeout=5) as response:
+                    assert response.status == 200
+                def task_inherits():
+                    request("/v1/chat/completions", data={k: v for k, v in task.items() if k != "reasoning_effort"})
+                    return StudioStub.tasks[-1]["model"]["config"] == {"thinking": True, "effort": "low"}
+                wait_for("Task from stock ECPA preference", task_inherits, timeout=15)
+
                 print("PASS: Playground and Task defaults are exposed separately and explicit requests override them", flush=True)
 
                 response_request = Request(url + "/v1/responses", headers={

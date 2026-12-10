@@ -12,37 +12,37 @@ const (
 	ProviderID = "step2api"
 )
 
-var Version = "1.0.74-test.studio-modes.5"
+var Version = "1.0.74-test.studio-modes.6"
 
 type PluginConfig struct {
-	Enabled                    bool     `yaml:"enabled"`
-	BaseURL                    string   `yaml:"base_url"`
-	Proxy                      string   `yaml:"proxy"`
-	ModelPrefix                string   `yaml:"model_prefix"`
-	RouteUnprefixedModels      bool     `yaml:"route_unprefixed_models"`
-	PlanWeight                 int      `yaml:"plan_weight"`
-	StudioWeight               int      `yaml:"studio_weight"`
-	PlanProvider               string   `yaml:"plan_provider"`
-	DefaultWebSearch           bool     `yaml:"default_web_search"`
-	DefaultThinking            bool     `yaml:"default_thinking"`
-	DefaultEffort              string   `yaml:"default_effort"`
-	PlaygroundThinking         *bool    `yaml:"playground_thinking"`
-	PlaygroundEffort           string   `yaml:"playground_effort"`
-	PlaygroundWebSearch        *bool    `yaml:"playground_web_search"`
-	PlaygroundTemperature      *float64 `yaml:"playground_temperature"`
-	PlaygroundTopP             *float64 `yaml:"playground_top_p"`
-	PlaygroundMaxTokens        *int     `yaml:"playground_max_tokens"`
-	PlaygroundFrequencyPenalty *float64 `yaml:"playground_frequency_penalty"`
-	TaskThinking               *bool    `yaml:"task_thinking"`
-	TaskEffort                 string   `yaml:"task_effort"`
-	SyncAuthFiles              bool     `yaml:"sync_auth_files"`
-	DataDir                    string   `yaml:"data_dir"`
-	BrowserPath                string   `yaml:"browser_path"`
-	LoginTimeoutSeconds        int      `yaml:"login_timeout_seconds"`
-	StudioMaxConcurrency       int      `yaml:"studio_max_concurrency"`
-	StudioSlotWaitSeconds      int      `yaml:"studio_slot_wait_seconds"`
-	UpstreamWaitSeconds        int      `yaml:"upstream_concurrency_wait_seconds"`
-	UpstreamDrainSeconds       int      `yaml:"upstream_drain_timeout_seconds"`
+	Enabled                    bool       `yaml:"enabled"`
+	BaseURL                    string     `yaml:"base_url"`
+	Proxy                      string     `yaml:"proxy"`
+	ModelPrefix                string     `yaml:"model_prefix"`
+	RouteUnprefixedModels      bool       `yaml:"route_unprefixed_models"`
+	PlanWeight                 int        `yaml:"plan_weight"`
+	StudioWeight               int        `yaml:"studio_weight"`
+	PlanProvider               string     `yaml:"plan_provider"`
+	DefaultWebSearch           bool       `yaml:"default_web_search"`
+	DefaultThinking            bool       `yaml:"default_thinking"`
+	DefaultEffort              string     `yaml:"default_effort"`
+	PlaygroundThinking         modeToggle `yaml:"playground_thinking"`
+	PlaygroundEffort           string     `yaml:"playground_effort"`
+	PlaygroundWebSearch        modeToggle `yaml:"playground_web_search"`
+	PlaygroundTemperature      *float64   `yaml:"playground_temperature"`
+	PlaygroundTopP             *float64   `yaml:"playground_top_p"`
+	PlaygroundMaxTokens        *int       `yaml:"playground_max_tokens"`
+	PlaygroundFrequencyPenalty *float64   `yaml:"playground_frequency_penalty"`
+	TaskThinking               modeToggle `yaml:"task_thinking"`
+	TaskEffort                 string     `yaml:"task_effort"`
+	SyncAuthFiles              bool       `yaml:"sync_auth_files"`
+	DataDir                    string     `yaml:"data_dir"`
+	BrowserPath                string     `yaml:"browser_path"`
+	LoginTimeoutSeconds        int        `yaml:"login_timeout_seconds"`
+	StudioMaxConcurrency       int        `yaml:"studio_max_concurrency"`
+	StudioSlotWaitSeconds      int        `yaml:"studio_slot_wait_seconds"`
+	UpstreamWaitSeconds        int        `yaml:"upstream_concurrency_wait_seconds"`
+	UpstreamDrainSeconds       int        `yaml:"upstream_drain_timeout_seconds"`
 }
 
 func DefaultPluginConfig() PluginConfig {

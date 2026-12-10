@@ -144,8 +144,6 @@ func (p *Plugin) HandleMethod(method string, raw []byte) (any, error) {
 	}
 }
 
-var studioEffortOptions = []string{"auto", "low", "medium", "high", "xhigh", "max"}
-
 func (p *Plugin) handleRegister(raw []byte) (any, error) {
 	if len(raw) > 0 {
 		var in struct {
@@ -168,46 +166,7 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 			Author:           "wenbaolu6666-design",
 			GitHubRepository: "https://github.com/wenbaolu6666-design/cpa-plugin-step2api",
 			Logo:             "https://raw.githubusercontent.com/wenbaolu6666-design/cpa-plugin-step2api/main/assets/logo.png",
-			ConfigFields: []pluginapi.ConfigField{
-				{
-					Name:        "base_url",
-					Type:        pluginapi.ConfigFieldTypeString,
-					Default:     "https://studio.stepfun.com",
-					Description: "StepFun AI Studio base URL",
-				},
-				{Name: "playground_thinking", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Playground · 思考模式。留空沿用原有思考设置。"},
-				{Name: "playground_effort", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: studioEffortOptions, Description: "Playground · 思考强度。auto 使用所选模型的 Studio 默认档位。"},
-				{Name: "playground_web_search", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Playground · 联网搜索。开启后允许模型搜索网页。留空沿用原有设置。"},
-				{Name: "playground_temperature", Type: pluginapi.ConfigFieldTypeNumber, Default: 1, Description: "Playground · 随机性，0 到 1。越低越稳定，越高越多样。留空使用 Studio 默认。"},
-				{Name: "playground_top_p", Type: pluginapi.ConfigFieldTypeNumber, Default: 0.95, Description: "Playground · 核采样，0 到 1。值越低，模型从越少的候选词中选取。"},
-				{Name: "playground_max_tokens", Type: pluginapi.ConfigFieldTypeInteger, Default: 64000, Description: "Playground · 输出上限，1 到 64000。限制单次回答可生成的 Token 数。"},
-				{Name: "playground_frequency_penalty", Type: pluginapi.ConfigFieldTypeNumber, Default: 0, Description: "Playground · 重复惩罚，0 到 2。值越高，模型越少重复已经出现的词。"},
-				{Name: "task_thinking", Type: pluginapi.ConfigFieldTypeBoolean, Description: "新建任务 · 思考模式。只作用于 -task 模型。留空沿用原有设置。"},
-				{Name: "task_effort", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: studioEffortOptions, Description: "新建任务 · 思考强度。auto 使用所选模型的 Studio 默认档位。"},
-				{
-					Name:        "studio_max_concurrency",
-					Type:        pluginapi.ConfigFieldTypeInteger,
-					Default:     2,
-					Description: "同时发送到 Studio 的最大请求数。",
-				},
-				{
-					Name:        "studio_slot_wait_seconds",
-					Type:        pluginapi.ConfigFieldTypeInteger,
-					Default:     45,
-					Description: "Studio 并发占满时等待本地槽位的秒数。",
-				},
-				{
-					Name:        "upstream_concurrency_wait_seconds",
-					Type:        pluginapi.ConfigFieldTypeInteger,
-					Default:     90,
-					Description: "Studio 返回并发已满时的重试预算（秒）。",
-				},
-				{
-					Name:        "browser_path",
-					Type:        pluginapi.ConfigFieldTypeString,
-					Description: "Studio 登录所用浏览器的路径，留空自动选择。",
-				},
-			},
+			ConfigFields:     studioConfigFields(p.Config()),
 		},
 		Capabilities: rpcCapabilities{
 			ModelProvider:          true,

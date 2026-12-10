@@ -66,7 +66,9 @@
 
 在 ECPA 的 **插件 → Step2API → 配置**中可以保存每种模式的默认值。Playground 使用
 `playground_thinking`、`playground_effort`、`playground_web_search` 和四个 `playground_` 开头的采样项。
-Task 使用 `task_thinking`、`task_effort`。单次请求参数优先，未设置的思考或联网项沿用旧配置，未设置的采样项使用 Studio 默认值。思考强度选 `auto` 时使用模型自身的默认档位。
+Task 使用 `task_thinking`、`task_effort`。现有 ECPA 的通用插件配置页可以直接读取这些字段和中文说明。
+思考和联网可通过下拉框选择 `true`（开启）、`false`（关闭）或 `inherit`（沿用原配置）。采样项填写数字，清空即可恢复 Studio 默认。
+思考强度选 `auto` 时使用模型自身的默认档位。单次请求参数优先。
 
 Studio 目录快照中的思考档位如下。客户端传入模型没有的高档位时，使用不高于请求的最近档位。实时拉取时使用上游返回的范围。
 

@@ -150,9 +150,42 @@ jobs:
 
       - name: Verify Studio login, idle refresh, and token usage in CPA
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          STEP2API_SCHEMA_OUTPUT: ${{ runner.temp }}/step2api-schema.json
         run: |
           go build -o "$RUNNER_TEMP/step2api-test-browser" ./testdata/mock-browser
           python3 testdata/verify-native-ecpa.py "$RUNNER_TEMP/step2api-test-core" out/step2api.so "$RUNNER_TEMP/step2api-test-browser"
+
+      - name: Checkout unmodified ECPA v0.3.140
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        uses: actions/checkout@v4
+        with:
+          repository: router-for-me/EasyCLIProxyAPI
+          ref: ce96ac6a3fe39c7ba62b45400da43cbb0ee46959
+          path: testdata/stock-ecpa
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        with:
+          bun-version: 1.3.14
+
+      - name: Preview plugin options in stock ECPA
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        working-directory: testdata/stock-ecpa
+        run: |
+          cp -R ../stock-form step2api-stock-form
+          cp "$RUNNER_TEMP/step2api-schema.json" step2api-stock-form/schema.json
+          bun install --frozen-lockfile
+          npm install --prefix "$RUNNER_TEMP/ui-check" playwright@1.58.2
+          "$RUNNER_TEMP/ui-check/node_modules/.bin/playwright" install --with-deps chromium
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/ui-check/node_modules/playwright" STEP2API_SCREENSHOTS="$RUNNER_TEMP/step2api-stock-form" node step2api-stock-form/verify.cjs
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        with:
+          name: stock-ecpa-step2api-config
+          path: ${{ runner.temp }}/step2api-stock-form
 
   release:
     if: ${{ github.event_name == 'push' || !inputs.test_only }}

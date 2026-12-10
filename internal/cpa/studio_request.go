@@ -67,13 +67,9 @@ func (cfg PluginConfig) studioDefaults(mode stepstudio.Mode) (bool, string, bool
 	if mode == stepstudio.Playground {
 		thinkingOverride, effortOverride = cfg.PlaygroundThinking, cfg.PlaygroundEffort
 		webSearch = cfg.DefaultWebSearch
-		if cfg.PlaygroundWebSearch != nil {
-			webSearch = *cfg.PlaygroundWebSearch
-		}
+		webSearch = cfg.PlaygroundWebSearch.value(cfg.DefaultWebSearch)
 	}
-	if thinkingOverride != nil {
-		thinking = *thinkingOverride
-	}
+	thinking = thinkingOverride.value(thinking)
 	if effortOverride != "" {
 		effort = strings.ToLower(strings.TrimSpace(effortOverride))
 	}
