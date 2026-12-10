@@ -12,7 +12,7 @@ const (
 	ProviderID = "step2api"
 )
 
-var Version = "1.0.74-test.studio-modes.7"
+var Version = "1.0.74-test.studio-modes.8"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`

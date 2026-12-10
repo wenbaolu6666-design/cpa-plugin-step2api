@@ -75,7 +75,7 @@ func TestPluginLifecycle(t *testing.T) {
 		t.Fatalf("auth.identifier failed: %v", err)
 	}
 	idResp, ok := res.(rpcIdentifierResponse)
-	if !ok || len(idResp.Entries) != 1 || idResp.Entries[0].Identifier != ProviderID || idResp.Entries[0].Name != "Step2API" {
+	if !ok || len(idResp.Entries) != 1 || idResp.Entries[0].Identifier != ProviderID || idResp.Entries[0].Name != "Step Studio" {
 		t.Fatalf("unexpected auth.identifier entries: %#v", res)
 	}
 
