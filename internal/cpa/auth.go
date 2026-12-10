@@ -48,12 +48,12 @@ type rpcAuthRefreshRequest struct {
 
 func (p *Plugin) handleAuthIdentifier() (any, error) {
 	return rpcIdentifierResponse{
-		Identifier:          ProviderID,
-		Identifiers:         []string{ProviderID},
-		CredentialProviders: []string{"step2api", "stepstudio", "stepfun"},
+		Identifier:          OAuthProviderID,
+		Identifiers:         []string{OAuthProviderID},
+		CredentialProviders: studioProviderIDs(),
 		Entries: []pluginapi.AuthProviderEntry{
 			{
-				Identifier: ProviderID,
+				Identifier: OAuthProviderID,
 				Name:       PluginName,
 				Logo:       "https://raw.githubusercontent.com/wenbaolu6666-design/cpa-plugin-step2api/main/assets/logo.png",
 			},
@@ -78,7 +78,7 @@ func (p *Plugin) handleAuthParse(raw []byte) (any, error) {
 	if token == "" && len(req.RawJSON) > 0 {
 		token, _ = stepstudio.ExtractCookieTokens(string(req.RawJSON))
 	}
-	if token == "" && req.Provider != ProviderID && payload.Type != ProviderID {
+	if token == "" && !isOwnProviderKey(req.Provider) && !isOwnProviderKey(payload.Type) {
 		return pluginapi.AuthParseResponse{}, nil
 	}
 

@@ -17,14 +17,14 @@ import (
 func (p *Plugin) handleQuotaIdentifier() (any, error) {
 	return rpcIdentifierResponse{
 		Identifier:          ProviderID,
-		Identifiers:         []string{"step2api", "stepstudio", "stepfun"},
-		CredentialProviders: []string{"step2api", "stepstudio", "stepfun"},
+		Identifiers:         studioProviderIDs(),
+		CredentialProviders: studioProviderIDs(),
 	}, nil
 }
 
 func (p *Plugin) handleQuotaDescribe() (any, error) {
 	return pluginapi.QuotaDescribeResponse{
-		SupportedProviders: []string{"step2api", "stepstudio", "stepfun"},
+		SupportedProviders: studioProviderIDs(),
 		DisplayName:        PluginName + " Quota",
 		SupportsReset:      false,
 	}, nil

@@ -75,7 +75,7 @@ func TestPluginLifecycle(t *testing.T) {
 		t.Fatalf("auth.identifier failed: %v", err)
 	}
 	idResp, ok := res.(rpcIdentifierResponse)
-	if !ok || len(idResp.Entries) != 1 || idResp.Entries[0].Identifier != ProviderID || idResp.Entries[0].Name != "Step Studio" {
+	if !ok || len(idResp.Entries) != 1 || idResp.Entries[0].Identifier != OAuthProviderID || idResp.Entries[0].Name != "Step Studio" {
 		t.Fatalf("unexpected auth.identifier entries: %#v", res)
 	}
 
@@ -93,7 +93,7 @@ func TestPluginLifecycle(t *testing.T) {
 	if !ok || !pResp.Handled || pResp.Auth.ID != "test-user" {
 		t.Errorf("unexpected auth.parse result: %v", res)
 	}
-	if pResp.Auth.Metadata["oauth_provider"] != ProviderID || pResp.Auth.Attributes["oauth_provider"] != ProviderID {
+	if pResp.Auth.Provider != ProviderID || pResp.Auth.Metadata["oauth_provider"] != OAuthProviderID || pResp.Auth.Attributes["oauth_provider"] != OAuthProviderID {
 		t.Errorf("oauth_provider metadata missing: metadata=%v attributes=%v", pResp.Auth.Metadata, pResp.Auth.Attributes)
 	}
 

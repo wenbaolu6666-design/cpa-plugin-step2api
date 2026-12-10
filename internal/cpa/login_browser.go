@@ -608,9 +608,9 @@ func stepFunAccount(name, token, webid string) (AuthFilePayload, error) {
 		}
 	}
 	return AuthFilePayload{
-		Type:          "step2api",
+		Type:          ProviderID,
 		Provider:      ProviderID,
-		OAuthProvider: ProviderID,
+		OAuthProvider: OAuthProviderID,
 		AccountID:     accName,
 		Name:          accName,
 		OasisToken:    token,

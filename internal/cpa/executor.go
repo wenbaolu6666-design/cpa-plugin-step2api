@@ -359,8 +359,8 @@ type rpcExecutorStreamResponse struct {
 func (p *Plugin) handleExecutorIdentifier() (any, error) {
 	return rpcIdentifierResponse{
 		Identifier:          ProviderID,
-		Identifiers:         []string{"step2api", "stepstudio", "stepfun"},
-		CredentialProviders: []string{"step2api", "stepstudio", "stepfun"},
+		Identifiers:         studioProviderIDs(),
+		CredentialProviders: studioProviderIDs(),
 	}, nil
 }
 

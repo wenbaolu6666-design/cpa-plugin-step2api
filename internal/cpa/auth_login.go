@@ -83,7 +83,7 @@ func (p *Plugin) handleAuthLoginStart(raw []byte) (any, error) {
 		_ = server.Serve(listener)
 	}()
 	return pluginapi.AuthLoginStartResponse{
-		Provider: ProviderID, URL: "http://" + address + path, State: session.state, ExpiresAt: expiresAt,
+		Provider: OAuthProviderID, URL: "http://" + address + path, State: session.state, ExpiresAt: expiresAt,
 	}, nil
 }
 

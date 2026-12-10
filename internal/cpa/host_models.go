@@ -50,12 +50,17 @@ func (p *Plugin) hostAuthModels() ([]pluginapi.HostAuthModels, error) {
 	return resp.Credentials, nil
 }
 
+func studioProviderIDs() []string {
+	return []string{ProviderID, OAuthProviderID, "stepstudio", "stepfun"}
+}
+
 func isOwnProviderKey(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "step2api", "stepstudio", "stepfun":
+	case ProviderID, OAuthProviderID, "stepstudio", "stepfun":
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func hostAuthUsable(entry pluginapi.HostAuthFileEntry) bool {

@@ -35,7 +35,7 @@ func matchesPattern(model string, pattern string) bool {
 
 func getGlobalExcludedRules(hostExclusions map[string][]string) []string {
 	var rules []string
-	for _, key := range []string{ProviderID, "stepstudio", "stepfun"} {
+	for _, key := range studioProviderIDs() {
 		if list, ok := hostExclusions[key]; ok {
 			rules = append(rules, list...)
 		}
@@ -151,6 +151,11 @@ func (p *Plugin) handleModelForAuth(raw []byte) (any, error) {
 		_ = json.Unmarshal(raw, &req)
 	}
 
+	provider := strings.ToLower(strings.TrimSpace(req.AuthProvider))
+	if provider == "" {
+		provider = ProviderID
+	}
+	response := pluginapi.ModelResponse{Provider: provider}
 	var payload AuthFilePayload
 	if len(req.StorageJSON) > 0 {
 		_ = json.Unmarshal(req.StorageJSON, &payload)
@@ -160,13 +165,6 @@ func (p *Plugin) handleModelForAuth(raw []byte) (any, error) {
 	if dis, ok := req.Metadata["disabled"].(bool); ok && dis {
 		isDisabled = true
 	}
-	if isDisabled {
-		return pluginapi.ModelResponse{
-			Provider: ProviderID,
-			Models:   []pluginapi.ModelInfo{},
-		}, nil
-	}
-
 	globalRules := getGlobalExcludedRules(req.Host.ExcludedModels)
 	var accRules []string
 	accRules = append(accRules, globalRules...)
@@ -181,13 +179,23 @@ func (p *Plugin) handleModelForAuth(raw []byte) (any, error) {
 	if value, ok := req.Metadata["web_id"].(string); ok && value != "" {
 		webID = value
 	}
-	var filtered []pluginapi.ModelInfo
+	if provider != ProviderID && isOwnProviderKey(provider) && token != "" && req.AuthID != "" {
+		payload.OasisToken, payload.WebID, payload.Disabled = token, webID, isDisabled
+		if accountID, ok := req.Metadata["account_id"].(string); ok && accountID != "" {
+			payload.AccountID = accountID
+		}
+		response.AuthUpdate = stepAuthData(payload, "", req.Metadata)
+		response.AuthUpdate.ID = req.AuthID
+	}
+	if isDisabled {
+		return response, nil
+	}
 	for _, model := range p.catalogModels(token, webID) {
 		if !modeModelExcluded(model, prefix, accRules) {
-			filtered = append(filtered, model.HostModel(prefix))
+			response.Models = append(response.Models, model.HostModel(prefix))
 		}
 	}
-	return pluginapi.ModelResponse{Provider: ProviderID, Models: filtered}, nil
+	return response, nil
 }
 
 func (p *Plugin) handleModelRoute(raw []byte) (any, error) {

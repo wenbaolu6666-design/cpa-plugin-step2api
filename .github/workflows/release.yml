@@ -180,6 +180,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ui-check" playwright@1.58.2
           "$RUNNER_TEMP/ui-check/node_modules/.bin/playwright" install --with-deps chromium
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/ui-check/node_modules/playwright" STEP2API_SCREENSHOTS="$RUNNER_TEMP/step2api-stock-form" node step2api-stock-form/verify.cjs
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/ui-check/node_modules/playwright" STEP2API_SCREENSHOTS="$RUNNER_TEMP/step2api-stock-form" node step2api-stock-form/verify-provider.cjs
 
       - uses: actions/upload-artifact@v4
         if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'

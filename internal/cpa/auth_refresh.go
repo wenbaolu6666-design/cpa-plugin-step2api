@@ -22,7 +22,7 @@ func stepAuthData(payload AuthFilePayload, fileName string, metadata map[string]
 	}
 	metadata["type"] = ProviderID
 	metadata["provider"] = ProviderID
-	metadata["oauth_provider"] = ProviderID
+	metadata["oauth_provider"] = OAuthProviderID
 	metadata["auth_kind"] = "oauth"
 	if payload.AccountID != "" {
 		metadata["account_id"] = payload.AccountID
@@ -55,7 +55,7 @@ func stepAuthData(payload AuthFilePayload, fileName string, metadata map[string]
 	return pluginapi.AuthData{
 		Provider: ProviderID, ID: payload.AccountID, FileName: fileName,
 		Label: PluginName + " (" + payload.AccountID + ")", Disabled: payload.Disabled,
-		Metadata: metadata, Attributes: map[string]string{"oauth_provider": ProviderID},
+		Metadata: metadata, Attributes: map[string]string{"oauth_provider": OAuthProviderID},
 		NextRefreshAfter: next,
 	}
 }
