@@ -25,7 +25,7 @@ func (p *Plugin) handleQuotaIdentifier() (any, error) {
 func (p *Plugin) handleQuotaDescribe() (any, error) {
 	return pluginapi.QuotaDescribeResponse{
 		SupportedProviders: []string{"step2api", "stepstudio", "stepfun"},
-		DisplayName:        "StepFun AI Studio Quota",
+		DisplayName:        PluginName + " Quota",
 		SupportsReset:      false,
 	}, nil
 }

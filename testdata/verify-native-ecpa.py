@@ -358,6 +358,9 @@ plugins:
                 request("/v1/chat/completions", data=task)
                 assert StudioStub.tasks[-1]["model"]["config"] == {"thinking": True, "effort": "max"}
                 info = next(p for p in request("/v8/management/plugins", management=True)["plugins"] if p["id"] == "step2api")
+                assert info["metadata"]["name"] == "Step Studio", info["metadata"]["name"]
+                portals = {entry["identifier"]: entry["name"] for entry in info["oauth_provider_entries"]}
+                assert portals["step2api"] == "Step Studio", portals
                 fields = {field["name"]: field for field in info["metadata"]["config_fields"]}
                 assert {k for k in fields if k.startswith("playground_")} == {
                     "playground_thinking", "playground_effort", "playground_web_search", "playground_temperature",

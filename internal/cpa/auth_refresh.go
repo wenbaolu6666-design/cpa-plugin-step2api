@@ -54,7 +54,7 @@ func stepAuthData(payload AuthFilePayload, fileName string, metadata map[string]
 	}
 	return pluginapi.AuthData{
 		Provider: ProviderID, ID: payload.AccountID, FileName: fileName,
-		Label: "StepFun Studio (" + payload.AccountID + ")", Disabled: payload.Disabled,
+		Label: PluginName + " (" + payload.AccountID + ")", Disabled: payload.Disabled,
 		Metadata: metadata, Attributes: map[string]string{"oauth_provider": ProviderID},
 		NextRefreshAfter: next,
 	}

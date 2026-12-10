@@ -54,7 +54,7 @@ func (p *Plugin) handleAuthIdentifier() (any, error) {
 		Entries: []pluginapi.AuthProviderEntry{
 			{
 				Identifier: ProviderID,
-				Name:       "Step2API",
+				Name:       PluginName,
 				Logo:       "https://raw.githubusercontent.com/wenbaolu6666-design/cpa-plugin-step2api/main/assets/logo.png",
 			},
 		},

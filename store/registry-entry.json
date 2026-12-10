@@ -1,7 +1,7 @@
 {
   "id": "step2api",
-  "name": "Step2API",
-  "description": "StepFun AI Studio (studio.stepfun.com) native CLIProxyAPI plugin. Proxies StepFun Playground models (step-3.5-flash, step-3.7-flash, step-5-preview) via native SSE stream with thinking, tools, multi-account pool and token auto-refresh.",
+  "name": "Step Studio",
+  "description": "Connects StepFun AI Studio Playground and Task models to CLIProxyAPI with streaming, image input, OAuth sign-in, and background token refresh.",
   "author": "wenbaolu6666-design",
   "version": "1.0.73",
   "license": "MIT",
@@ -14,7 +14,7 @@
   ],
   "locales": {
     "zh-CN": {
-      "description": "StepFun AI Studio (studio.stepfun.com) 的 CLIProxyAPI 原生插件。将阶跃星辰网页端漫游与思考模型（step-3.5-flash、step-3.7-flash、step-5-preview）反代为 OpenAI/Claude 兼容接口，支持 Token 自动续期、思考模型流式透传与多账号轮询。"
+      "description": "将阶跃 AI Studio 的 Playground 和新建任务接入 CLIProxyAPI，支持流式响应、图片输入、多账号授权和后台自动续期。"
     }
   }
 }

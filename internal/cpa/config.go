@@ -8,11 +8,11 @@ import (
 
 const (
 	PluginID   = "step2api"
-	PluginName = "Step2API"
+	PluginName = "Step Studio"
 	ProviderID = "step2api"
 )
 
-var Version = "1.0.74-test.studio-modes.6"
+var Version = "1.0.74-test.studio-modes.7"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`

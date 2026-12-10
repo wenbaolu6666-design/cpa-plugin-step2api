@@ -97,7 +97,7 @@ func (p *Plugin) handleCLIRun(raw []byte) (any, error) {
 func (p *Plugin) handleManagementRegister(raw []byte) (any, error) {
 	return pluginapi.ManagementRegistrationResponse{
 		Routes: []pluginapi.ManagementRoute{
-			{Method: http.MethodGet, Path: "/v0/management/step2api/api/state", Description: "Step2API dashboard state"},
+			{Method: http.MethodGet, Path: "/v0/management/step2api/api/state", Description: PluginName + " dashboard state"},
 			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts", Description: "Add StepFun account via Cookie/Token"},
 			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/delete", Description: "Delete StepFun account"},
 			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/test", Description: "Test StepFun account connectivity"},

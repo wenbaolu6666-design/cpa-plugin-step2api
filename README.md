@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" width="112" height="112" alt="Step2API logo">
+  <img src="assets/logo.png" width="112" height="112" alt="Step Studio logo">
 </p>
 
-<h1 align="center">Step2API</h1>
+<h1 align="center">Step Studio</h1>
 
 <p align="center">
   StepFun AI Studio（studio.stepfun.com）原生 CLIProxyAPI 插件
@@ -28,7 +28,7 @@
 
 ## 这个插件解决什么
 
-| 需求 | Step2API 的做法 |
+| 需求 | Step Studio 的做法 |
 | --- | --- |
 | 用 Studio 的网页会话直接调模型 | 复用 `Oasis-Token`（Access + Refresh JWT），不依赖浏览器驱动或重型虚拟机 |
 | 不想手动复制 Cookie | 官方登录：独立无痕窗口 + 自动抓取凭据，登录完即可用 |
@@ -64,7 +64,7 @@
 | 工具 | 支持客户端声明的 `tools` | Studio 执行工作区内置工具，API 返回文本、思考和用量 |
 | 附件 | 支持目录标记为多模态的模型接收图片 | 支持目录标记为多模态的模型。图片上传到独立工作区后由任务引用，最多 8 张，每张上限 10 MiB |
 
-在 ECPA 的 **插件 → Step2API → 配置**中可以保存每种模式的默认值。Playground 使用
+在 ECPA 的 **插件 → Step Studio → 配置**中可以保存每种模式的默认值。Playground 使用
 `playground_thinking`、`playground_effort`、`playground_web_search` 和四个 `playground_` 开头的采样项。
 Task 使用 `task_thinking`、`task_effort`。现有 ECPA 的通用插件配置页可以直接读取这些字段和中文说明。
 思考和联网可通过下拉框选择 `true`（开启）、`false`（关闭）或 `inherit`（沿用原配置）。采样项填写数字，清空即可恢复 Studio 默认。
@@ -85,7 +85,7 @@ Studio 目录快照中的思考档位如下。客户端传入模型没有的高�
 
 ### 插件商店
 
-在 CPA 控制台的插件商店搜索 `step2api` 并安装，随后在插件配置里启用即可。
+在 CPA 控制台的插件商店搜索 **Step Studio** 或 `step2api` 并安装，随后在插件配置里启用即可。
 
 ### 手动安装
 
@@ -98,7 +98,7 @@ Studio 目录快照中的思考档位如下。客户端传入模型没有的高�
 
 ### 在 EasyCLIProxyAPI 添加账号
 
-1. 打开 EasyCLIProxyAPI 的 OAuth 登录页，选择 **Step2API → 添加账号**。
+1. 打开 EasyCLIProxyAPI 的 OAuth 登录页，选择 **Step Studio → 添加账号**。
 2. 在官方 Studio 登录窗口完成授权。若软件没有自动打开浏览器，从授权弹窗点击 **打开授权链接**。
 3. 返回客户端等待成功提示。CPA 保存凭据，并在访问令牌临近到期时尝试后台续期。
 
