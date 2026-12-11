@@ -166,7 +166,7 @@ func (p *Plugin) handleRegister(raw []byte) (any, error) {
 	return rpcRegistration{
 		SchemaVersion: pluginabi.SchemaVersion,
 		Metadata: pluginapi.Metadata{
-			Name:             PluginName,
+			Name:             PluginDisplayName,
 			Version:          Version,
 			Author:           "wenbaolu6666-design",
 			GitHubRepository: "https://github.com/wenbaolu6666-design/cpa-plugin-step2api",

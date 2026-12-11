@@ -7,13 +7,14 @@ import (
 )
 
 const (
-	PluginID        = "step2api"
-	PluginName      = "Step Studio"
-	ProviderID      = "step2api"
-	OAuthProviderID = PluginID
+	PluginID          = "step2api"
+	PluginName        = "Step Studio"
+	PluginDisplayName = "Step Studio OAuth"
+	ProviderID        = "step2api"
+	OAuthProviderID   = PluginID
 )
 
-var Version = "1.0.75"
+var Version = "1.0.76"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`
