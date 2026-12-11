@@ -219,7 +219,7 @@ func (p *Plugin) runBrowserLogin(ctx context.Context, cancel context.CancelFunc,
 	defer loginCancel()
 
 	sweepStaleLoginDirs()
-	profileDir, err := os.MkdirTemp("", "step2api-login-*")
+	profileDir, err := os.MkdirTemp("", "Step-Studio-login-*")
 	if err != nil {
 		p.browserLoginSetStatus(sessionID, browserLoginError, "创建临时浏览器目录失败: "+err.Error(), nil)
 		return
@@ -392,7 +392,7 @@ func sweepStaleLoginDirs() {
 	}
 	cutoff := time.Now().Add(-2 * time.Hour)
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "step2api-login-") {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "Step-Studio-login-") {
 			continue
 		}
 		info, err := entry.Info()

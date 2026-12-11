@@ -190,7 +190,7 @@ func matchLoginCredential(authDir string, payload *AuthFilePayload) (string, map
 		}
 		slices.Sort(entries)
 		for _, name := range entries {
-			if name != fileName && strings.HasPrefix(name, "step2api-") && strings.HasSuffix(name, ".json") {
+			if name != fileName && strings.HasPrefix(name, "Step-Studio-") && strings.HasSuffix(name, ".json") {
 				names = append(names, name)
 			}
 		}
@@ -213,7 +213,7 @@ func matchLoginCredential(authDir string, payload *AuthFilePayload) (string, map
 		if accountID != "" && (stepstudio.IsGuestToken(token) || stepstudio.OasisAccountID(token) != accountID) {
 			continue
 		}
-		fileID := strings.TrimSuffix(strings.TrimPrefix(name, "step2api-"), ".json")
+		fileID := strings.TrimSuffix(strings.TrimPrefix(name, "Step-Studio-"), ".json")
 		if validName, err := accountFilename(fileID); err != nil || validName != name {
 			continue
 		}

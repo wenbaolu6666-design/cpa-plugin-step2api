@@ -53,7 +53,7 @@ type localAccountInfo struct {
 
 func loadLocalAccounts() []localAccountInfo {
 	oauthDir := resolveOAuthDir()
-	files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json"))
+	files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json"))
 	if err != nil || len(files) == 0 {
 		return nil
 	}
@@ -214,7 +214,7 @@ func (p *Plugin) handleModelRoute(raw []byte) (any, error) {
 	}
 
 	explicit := (prefix != "" && strings.HasPrefix(name, prefix)) ||
-		strings.HasPrefix(name, "step2api/") || strings.HasPrefix(name, "stepstudio/")
+		strings.HasPrefix(name, "Step-Studio/") || strings.HasPrefix(name, "stepstudio/")
 	if !explicit && !cfg.RouteUnprefixedModels {
 		return pluginapi.ModelRouteResponse{}, nil
 	}

@@ -397,7 +397,7 @@ func (p *Plugin) extractCredentialsWithSource(storageJSON []byte, metadata map[s
 		}
 	}
 	oauthDir := resolveOAuthDir()
-	if files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json")); err == nil {
+	if files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json")); err == nil {
 		for _, f := range files {
 			data, errRead := os.ReadFile(f)
 			if errRead != nil {

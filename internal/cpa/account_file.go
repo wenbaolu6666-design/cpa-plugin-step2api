@@ -19,7 +19,7 @@ func accountFilename(id string) (string, error) {
 		strings.IndexFunc(id, unicode.IsControl) >= 0 {
 		return "", errInvalidAccountID
 	}
-	name := "step2api-" + id + ".json"
+	name := "Step-Studio-" + id + ".json"
 	if !filepath.IsLocal(name) || filepath.Base(name) != name {
 		return "", errInvalidAccountID
 	}

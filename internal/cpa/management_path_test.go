@@ -62,7 +62,7 @@ func TestDeleteAccountRejectsTraversal(t *testing.T) {
 		Method string `json:"method"`
 		Path   string `json:"path"`
 		Body   []byte `json:"body"`
-	}{Method: "POST", Path: "/v0/management/step2api/api/accounts/delete", Body: body})
+	}{Method: "POST", Path: "/v0/management/Step-Studio/api/accounts/delete", Body: body})
 	result, err := plugin.handleManagementHandle(raw)
 	if err != nil {
 		t.Fatal(err)

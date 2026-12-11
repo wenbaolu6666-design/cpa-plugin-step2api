@@ -108,7 +108,7 @@ func emitRequestDiag(rawPayload []byte, extracted *translator.ExtractedRequest, 
 		return
 	}
 	defer func() { _ = recover() }()
-	emitDiag("info", "step2api request diag", map[string]any{
+	emitDiag("info", "Step-Studio request diag", map[string]any{
 		"payload_bytes":       len(rawPayload),
 		"messages":            len(extracted.Messages),
 		"tools":               len(extracted.Tools),
@@ -146,7 +146,7 @@ func emitFitDiag(attempt string, convID string, before string, after stepstudio.
 	if len(after.Content) < len(before) {
 		level = "warn"
 	}
-	emitDiag(level, "step2api fit diag", map[string]any{
+	emitDiag(level, "Step-Studio fit diag", map[string]any{
 		"attempt":             attempt,
 		"content_before":      len(before),
 		"content_after":       len(after.Content),

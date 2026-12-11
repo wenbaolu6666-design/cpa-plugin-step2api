@@ -80,7 +80,7 @@ func TestSaveStepFunAccount(t *testing.T) {
 	if payload.AccountID != "step-dev-abcd" {
 		t.Fatalf("account id = %q", payload.AccountID)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "step2api-step-dev-abcd.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "Step-Studio-step-dev-abcd.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,8 +111,8 @@ func TestAuthLoginPollIgnoresExistingAccounts(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join("oauth"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	existing := []byte(`{"type":"step2api","account_id":"old","oasis_token":"eyJhbGciOiJIUzI1NiJ9.eyJkZXZpY2VfaWQiOiJvbGQifQ.sig...refresh"}`)
-	if err := os.WriteFile(filepath.Join("oauth", "step2api-old.json"), existing, 0o644); err != nil {
+	existing := []byte(`{"type":"Step-Studio","account_id":"old","oasis_token":"eyJhbGciOiJIUzI1NiJ9.eyJkZXZpY2VfaWQiOiJvbGQifQ.sig...refresh"}`)
+	if err := os.WriteFile(filepath.Join("oauth", "Step-Studio-old.json"), existing, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,8 +153,8 @@ func TestAccountNoteEndpoint(t *testing.T) {
 	if err := os.MkdirAll("oauth", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	authPath := filepath.Join("oauth", "step2api-demo.json")
-	original := []byte(`{"type":"step2api","account_id":"demo","name":"demo","oasis_token":"a...b","note":"old","prefix":"keep"}`)
+	authPath := filepath.Join("oauth", "Step-Studio-demo.json")
+	original := []byte(`{"type":"Step-Studio","account_id":"demo","name":"demo","oasis_token":"a...b","note":"old","prefix":"keep"}`)
 	if err := os.WriteFile(authPath, original, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestAccountNoteEndpoint(t *testing.T) {
 		Method string `json:"method"`
 		Path   string `json:"path"`
 		Body   []byte `json:"body"`
-	}{Method: "POST", Path: "/v0/management/step2api/api/accounts/note", Body: body})
+	}{Method: "POST", Path: "/v0/management/Step-Studio/api/accounts/note", Body: body})
 	if _, err := plugin.handleManagementHandle(raw); err != nil {
 		t.Fatal(err)
 	}

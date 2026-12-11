@@ -125,10 +125,10 @@ func TestModelExclusionAccountAndDisabled(t *testing.T) {
 func TestLegacyAndModeSpecificExclusions(t *testing.T) {
 	for _, mode := range studioModes {
 		model, _ := stepstudio.FindModel(stepstudio.FallbackModels(mode), "step-3.5-flash-2603")
-		if !modeModelExcluded(model, "step2api/", []string{"step-3.5-flash"}) {
+		if !modeModelExcluded(model, "Step-Studio/", []string{"step-3.5-flash"}) {
 			t.Errorf("legacy exclusion should cover %s", model.Alias())
 		}
-		if found := modeModelExcluded(model, "step2api/", []string{"step2api/step-3.5-flash-2603-task"}); found != (mode == stepstudio.Task) {
+		if found := modeModelExcluded(model, "Step-Studio/", []string{"Step-Studio/step-3.5-flash-2603-task"}); found != (mode == stepstudio.Task) {
 			t.Errorf("mode-specific exclusion incorrectly matched %s", model.Alias())
 		}
 	}

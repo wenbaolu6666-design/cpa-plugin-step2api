@@ -49,12 +49,12 @@ func isSafeAccountID(id string) bool {
 	return true
 }
 
-// safeAccountPath resolves oauth/step2api-<id>.json and verifies containment.
+// safeAccountPath resolves oauth/Step-Studio-<id>.json and verifies containment.
 func safeAccountPath(oauthDir, id string) (string, bool) {
 	if !isSafeAccountID(id) {
 		return "", false
 	}
-	path := filepath.Join(oauthDir, "step2api-"+strings.TrimSpace(id)+".json")
+	path := filepath.Join(oauthDir, "Step-Studio-"+strings.TrimSpace(id)+".json")
 	absDir, errDir := filepath.Abs(oauthDir)
 	absPath, errPath := filepath.Abs(path)
 	if errDir != nil || errPath != nil {
@@ -71,7 +71,7 @@ func (p *Plugin) handleCLIRegister() (any, error) {
 	return pluginapi.CommandLineRegistrationResponse{
 		Flags: []pluginapi.CommandLineFlag{
 			{
-				Name:         "step2api-status",
+				Name:         "Step-Studio-status",
 				Type:         "bool",
 				DefaultValue: "false",
 				Usage:        "Print StepFun AI Studio plugin status and accounts",
@@ -85,10 +85,10 @@ func (p *Plugin) handleCLIRun(raw []byte) (any, error) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
 	}
-	if flag, ok := req.TriggeredFlags["step2api-status"]; ok && flag.Set && strings.EqualFold(flag.Value, "true") {
+	if flag, ok := req.TriggeredFlags["Step-Studio-status"]; ok && flag.Set && strings.EqualFold(flag.Value, "true") {
 		return pluginapi.CommandLineExecutionResponse{
 			ExitCode: 0,
-			Stdout:   []byte("StepFun AI Studio plugin (step2api) active\n"),
+			Stdout:   []byte("StepFun AI Studio plugin (Step-Studio) active\n"),
 		}, nil
 	}
 	return pluginapi.CommandLineExecutionResponse{ExitCode: 0}, nil
@@ -97,17 +97,17 @@ func (p *Plugin) handleCLIRun(raw []byte) (any, error) {
 func (p *Plugin) handleManagementRegister(raw []byte) (any, error) {
 	return pluginapi.ManagementRegistrationResponse{
 		Routes: []pluginapi.ManagementRoute{
-			{Method: http.MethodGet, Path: "/v0/management/step2api/api/state", Description: PluginName + " dashboard state"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts", Description: "Add StepFun account via Cookie/Token"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/delete", Description: "Delete StepFun account"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/test", Description: "Test StepFun account connectivity"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/refresh", Description: "Refresh all StepFun account tokens"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/disable", Description: "Disable or enable StepFun account"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/sync", Description: "Sync StepFun accounts to host auths"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/browser-login", Description: "Start isolated browser login"},
-			{Method: http.MethodGet, Path: "/v0/management/step2api/api/accounts/browser-login", Description: "Get isolated browser login status"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/browser-login/cancel", Description: "Cancel isolated browser login"},
-			{Method: http.MethodPost, Path: "/v0/management/step2api/api/accounts/note", Description: "Update account note"},
+			{Method: http.MethodGet, Path: "/v0/management/Step-Studio/api/state", Description: PluginName + " dashboard state"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts", Description: "Add StepFun account via Cookie/Token"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/delete", Description: "Delete StepFun account"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/test", Description: "Test StepFun account connectivity"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/refresh", Description: "Refresh all StepFun account tokens"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/disable", Description: "Disable or enable StepFun account"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/sync", Description: "Sync StepFun accounts to host auths"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/browser-login", Description: "Start isolated browser login"},
+			{Method: http.MethodGet, Path: "/v0/management/Step-Studio/api/accounts/browser-login", Description: "Get isolated browser login status"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/browser-login/cancel", Description: "Cancel isolated browser login"},
+			{Method: http.MethodPost, Path: "/v0/management/Step-Studio/api/accounts/note", Description: "Update account note"},
 		},
 	}, nil
 }
@@ -128,7 +128,7 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 		method = http.MethodGet
 	}
 
-	if strings.HasPrefix(path, "/step2api/") {
+	if strings.HasPrefix(path, "/Step-Studio/") {
 		path = "/v0/management" + path
 	}
 
@@ -139,7 +139,7 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 	// 2. GET /api/state
 	if strings.Contains(path, "/api/state") {
 		var accountsList []map[string]any
-		if files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json")); err == nil {
+		if files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json")); err == nil {
 			for _, fpath := range files {
 				if data, err := os.ReadFile(fpath); err == nil {
 					var item AuthFilePayload
@@ -283,7 +283,7 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 		return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: headers, Body: res}, nil
 	}
 	// 3. POST /api/accounts (Add Account)
-	if (path == "/v0/management/step2api/api/accounts" || path == "/step2api/api/accounts" || path == "/api/accounts" || strings.HasSuffix(path, "/api/accounts")) && method == http.MethodPost {
+	if (path == "/v0/management/Step-Studio/api/accounts" || path == "/Step-Studio/api/accounts" || path == "/api/accounts" || strings.HasSuffix(path, "/api/accounts")) && method == http.MethodPost {
 		var in struct {
 			Name   string `json:"name"`
 			Cookie string `json:"cookie"`
@@ -400,7 +400,7 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 			return accountOperationError(headers, err), nil
 		}
 		defer root.Close()
-		if files, err := filepath.Glob(filepath.Join(oauthDir, "step2api-*.json")); err == nil {
+		if files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json")); err == nil {
 			for _, fpath := range files {
 				name := filepath.Base(fpath)
 				info, err := root.Lstat(name)

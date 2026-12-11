@@ -47,7 +47,7 @@ func TestLegacyCredentialSchedulesAndRenewsWhenIdle(t *testing.T) {
 
 	data, err := p.handleAuthParse(mustJSON(t, pluginapi.AuthParseRequest{
 		Provider: ProviderID,
-		FileName: "step2api-preserved.json",
+		FileName: "Step-Studio-preserved.json",
 		RawJSON: mustJSON(t, map[string]any{
 			"type": ProviderID, "account_id": "preserved", "oasis_token": token, "web_id": "known-web",
 			"note": "existing note", "prefix": "custom", "excluded_models": []string{"old-model"},
@@ -57,7 +57,7 @@ func TestLegacyCredentialSchedulesAndRenewsWhenIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth := data.(pluginapi.AuthParseResponse).Auth
-	if auth.FileName != "step2api-preserved.json" || auth.Disabled || auth.Metadata["prefix"] != "custom" {
+	if auth.FileName != "Step-Studio-preserved.json" || auth.Disabled || auth.Metadata["prefix"] != "custom" {
 		t.Fatal("legacy metadata or filename changed")
 	}
 	want := now.Add(20*time.Minute - authRefreshLeadSeconds*time.Second)
@@ -95,7 +95,7 @@ func TestAuthRefreshAcceptsUnchangedButValidAccessToken(t *testing.T) {
 	}))
 	defer studio.Close()
 	p.config.BaseURL = studio.URL
-	auth := stepAuthData(AuthFilePayload{AccountID: "stable", OasisToken: token, WebID: "known-web"}, "step2api-stable.json", nil)
+	auth := stepAuthData(AuthFilePayload{AccountID: "stable", OasisToken: token, WebID: "known-web"}, "Step-Studio-stable.json", nil)
 	refresh, err := p.handleAuthRefresh(mustJSON(t, pluginapi.AuthRefreshRequest{
 		AuthID: auth.ID, AuthProvider: auth.Provider, Metadata: auth.Metadata,
 	}))
@@ -119,7 +119,7 @@ func TestAuthRefreshRejectsUnchangedExpiredAccessToken(t *testing.T) {
 	}))
 	defer studio.Close()
 	p.config.BaseURL = studio.URL
-	auth := stepAuthData(AuthFilePayload{AccountID: "expired", OasisToken: token, WebID: "known-web"}, "step2api-expired.json", nil)
+	auth := stepAuthData(AuthFilePayload{AccountID: "expired", OasisToken: token, WebID: "known-web"}, "Step-Studio-expired.json", nil)
 	if _, err := p.handleAuthRefresh(mustJSON(t, pluginapi.AuthRefreshRequest{
 		AuthID: auth.ID, AuthProvider: auth.Provider, Metadata: auth.Metadata,
 	})); err == nil {
@@ -133,7 +133,7 @@ func TestSaveTokenToDiskPersistsRotatedRefreshWithValidAccess(t *testing.T) {
 	previous := fixtureOasis(accessExpiry, now.Add(24*time.Hour))
 	rotated := fixtureOasis(accessExpiry, now.Add(48*time.Hour))
 	dir := t.TempDir()
-	path := filepath.Join(dir, "step2api-stable.json")
+	path := filepath.Join(dir, "Step-Studio-stable.json")
 	original := map[string]any{"oasis_token": previous, "web_id": "old-web", "expires_at": accessExpiry.UTC().Format(time.RFC3339)}
 	encoded, err := json.Marshal(original)
 	if err != nil {
@@ -200,7 +200,7 @@ func TestHostLoginUsesOnlyTheRequestedSessionAndReturnsOneCredential(t *testing.
 	p.browserLogin = &BrowserLoginSession{ID: current.State, Status: browserLoginSuccess, Account: &account}
 	result := poll(current.State)
 	if result.Status != pluginapi.AuthLoginStatusSuccess || len(result.Auths) != 0 ||
-		result.Auth.FileName != "step2api-test-credential.json" || result.Auth.Metadata["web_id"] != "test-web" {
+		result.Auth.FileName != "Step-Studio-test-credential.json" || result.Auth.Metadata["web_id"] != "test-web" {
 		t.Fatal("successful authorization did not return exactly one host credential")
 	}
 	if _, err := os.Stat(filepath.Join(dir, result.Auth.FileName)); !os.IsNotExist(err) {
@@ -216,7 +216,7 @@ func TestSignedInStudioAccountKeepsItsLegacyFile(t *testing.T) {
 		return stepstudio.CombineToken(jwt, jwt)
 	}
 	for name, id := range map[string]string{"earlier-other": "9007199254740992", "legacy": "9007199254740993"} {
-		path := filepath.Join(dir, "step2api-"+name+".json")
+		path := filepath.Join(dir, "Step-Studio-"+name+".json")
 		entry := map[string]any{
 			"account_id": name, "oasis_token": studioToken(id, "old-device"),
 			"name": "given name", "note": "my note", "disabled": true,
@@ -230,7 +230,7 @@ func TestSignedInStudioAccountKeepsItsLegacyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	name, metadata, err := matchLoginCredential(dir, &payload)
-	if err != nil || name != "step2api-legacy.json" {
+	if err != nil || name != "Step-Studio-legacy.json" {
 		t.Fatalf("re-login selected %q: %v", name, err)
 	}
 	if payload.AccountID != "legacy" || payload.Name != "given name" || !payload.Disabled || metadata["note"] != "my note" {
@@ -248,11 +248,11 @@ func mustJSON(t *testing.T, value any) []byte {
 }
 
 func TestConfigAllowsDefaultSearchAndThinkingOverrides(t *testing.T) {
-	cfg, err := ParsePluginConfig([]byte("plugins:\n  configs:\n    step2api:\n      default_thinking: false\n"))
+	cfg, err := ParsePluginConfig([]byte("plugins:\n  configs:\n    Step-Studio:\n      default_thinking: false\n"))
 	if err != nil || cfg.DefaultThinking || !cfg.DefaultWebSearch || cfg.BaseURL == "" {
 		t.Fatalf("thinking override or inherited defaults lost: %#v (%v)", cfg, err)
 	}
-	cfg, err = ParsePluginConfig([]byte("plugins:\n  configs:\n    step2api:\n      default_web_search: false\n"))
+	cfg, err = ParsePluginConfig([]byte("plugins:\n  configs:\n    Step-Studio:\n      default_web_search: false\n"))
 	if err != nil || cfg.DefaultWebSearch || !cfg.DefaultThinking {
 		t.Fatalf("search override or inherited thinking lost: %#v (%v)", cfg, err)
 	}

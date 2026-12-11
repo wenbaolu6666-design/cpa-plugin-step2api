@@ -13,7 +13,7 @@ import (
 func TestLegacyResourceDoesNotExposeAnAccountPage(t *testing.T) {
 	p := NewPlugin(nil)
 	t.Cleanup(p.cancel)
-	for _, resourcePath := range []string{"/accounts", "/", "/v0/resource/plugins/step2api/accounts"} {
+	for _, resourcePath := range []string{"/accounts", "/", "/v0/resource/plugins/Step-Studio/accounts"} {
 		raw, err := json.Marshal(pluginapi.ManagementRequest{Method: http.MethodGet, Path: resourcePath})
 		if err != nil {
 			t.Fatal(err)
@@ -56,7 +56,7 @@ func TestManagementRegistrationRouteBoundaries(t *testing.T) {
 func TestAccountFilenameUsesOnePortableComponent(t *testing.T) {
 	for _, id := range []string{"team-01", "Test Account", "工作账号", "example.test"} {
 		got, err := accountFilename(id)
-		if err != nil || got != "step2api-"+id+".json" {
+		if err != nil || got != "Step-Studio-"+id+".json" {
 			t.Errorf("valid account ID %q: filename=%q, err=%v", id, got, err)
 		}
 	}

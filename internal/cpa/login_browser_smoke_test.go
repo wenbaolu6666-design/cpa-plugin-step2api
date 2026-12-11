@@ -101,7 +101,7 @@ func TestBrowserLoginManagementRoutes(t *testing.T) {
 		return decoded
 	}
 
-	started := call("POST", "/v0/management/step2api/api/accounts/browser-login")
+	started := call("POST", "/v0/management/Step-Studio/api/accounts/browser-login")
 	if started["ok"] != true {
 		t.Fatalf("start failed: %v", started)
 	}
@@ -109,11 +109,11 @@ func TestBrowserLoginManagementRoutes(t *testing.T) {
 	if session == nil || session["status"] != browserLoginWaiting {
 		t.Fatalf("unexpected session: %v", started)
 	}
-	status := call("GET", "/v0/management/step2api/api/accounts/browser-login")
+	status := call("GET", "/v0/management/Step-Studio/api/accounts/browser-login")
 	if status["session"] == nil {
 		t.Fatalf("missing session in status: %v", status)
 	}
-	cancelled := call("POST", "/v0/management/step2api/api/accounts/browser-login/cancel")
+	cancelled := call("POST", "/v0/management/Step-Studio/api/accounts/browser-login/cancel")
 	session, _ = cancelled["session"].(map[string]any)
 	if session == nil || session["status"] != browserLoginCancelled {
 		t.Fatalf("cancel failed: %v", cancelled)

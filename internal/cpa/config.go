@@ -7,14 +7,14 @@ import (
 )
 
 const (
-	PluginID          = "step2api"
+	PluginID          = "Step-Studio"
 	PluginName        = "Step Studio"
 	PluginDisplayName = "Step Studio OAuth"
-	ProviderID        = "step2api"
+	ProviderID        = "Step-Studio"
 	OAuthProviderID   = PluginID
 )
 
-var Version = "1.0.76"
+var Version = "1.0.77"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`
@@ -51,7 +51,7 @@ func DefaultPluginConfig() PluginConfig {
 	return PluginConfig{
 		Enabled:               true,
 		BaseURL:               "https://studio.stepfun.com",
-		ModelPrefix:           "step2api/",
+		ModelPrefix:           "Step-Studio/",
 		RouteUnprefixedModels: true,
 		PlanWeight:            3,
 		StudioWeight:          1,
@@ -60,7 +60,7 @@ func DefaultPluginConfig() PluginConfig {
 		DefaultThinking:       true,
 		DefaultEffort:         "medium",
 		SyncAuthFiles:         true,
-		DataDir:               "~/.step2api",
+		DataDir:               "~/.Step-Studio",
 		LoginTimeoutSeconds:   300,
 		StudioMaxConcurrency:  2,
 		StudioSlotWaitSeconds: 45,
@@ -78,7 +78,7 @@ func ParsePluginConfig(rawYAML []byte) (PluginConfig, error) {
 	var root struct {
 		Plugins struct {
 			Configs struct {
-				Step2API yaml.Node `yaml:"step2api"`
+				Step2API yaml.Node `yaml:"Step-Studio"`
 			} `yaml:"configs"`
 		} `yaml:"plugins"`
 	}
@@ -111,6 +111,7 @@ func CleanModelName(model, prefix string) string {
 	if prefix != "" && strings.HasPrefix(m, prefix) {
 		m = strings.TrimPrefix(m, prefix)
 	}
+	m = strings.TrimPrefix(m, "Step-Studio/")
 	m = strings.TrimPrefix(m, "step2api/")
 	m = strings.TrimPrefix(m, "stepstudio/")
 	m = strings.TrimPrefix(m, "step/")
