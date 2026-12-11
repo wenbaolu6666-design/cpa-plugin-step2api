@@ -200,7 +200,7 @@ func TestHostLoginUsesOnlyTheRequestedSessionAndReturnsOneCredential(t *testing.
 	p.browserLogin = &BrowserLoginSession{ID: current.State, Status: browserLoginSuccess, Account: &account}
 	result := poll(current.State)
 	if result.Status != pluginapi.AuthLoginStatusSuccess || len(result.Auths) != 0 ||
-		result.Auth.FileName != "Step-Studio-test-credential.json" || result.Auth.Metadata["web_id"] != "test-web" {
+		result.Auth.FileName != "step-studio-test-credential.json" || result.Auth.Metadata["web_id"] != "test-web" {
 		t.Fatal("successful authorization did not return exactly one host credential")
 	}
 	if _, err := os.Stat(filepath.Join(dir, result.Auth.FileName)); !os.IsNotExist(err) {

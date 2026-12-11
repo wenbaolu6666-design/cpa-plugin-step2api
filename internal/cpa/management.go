@@ -139,7 +139,7 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 	// 2. GET /api/state
 	if strings.Contains(path, "/api/state") {
 		var accountsList []map[string]any
-		if files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json")); err == nil {
+		if files, err := studioCredentialFiles(oauthDir); err == nil {
 			for _, fpath := range files {
 				if data, err := os.ReadFile(fpath); err == nil {
 					var item AuthFilePayload
@@ -400,7 +400,7 @@ func (p *Plugin) handleManagementHandle(raw []byte) (any, error) {
 			return accountOperationError(headers, err), nil
 		}
 		defer root.Close()
-		if files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json")); err == nil {
+		if files, err := studioCredentialFiles(oauthDir); err == nil {
 			for _, fpath := range files {
 				name := filepath.Base(fpath)
 				info, err := root.Lstat(name)

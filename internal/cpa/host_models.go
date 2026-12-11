@@ -51,12 +51,12 @@ func (p *Plugin) hostAuthModels() ([]pluginapi.HostAuthModels, error) {
 }
 
 func studioProviderIDs() []string {
-	return []string{ProviderID, OAuthProviderID, "stepstudio", "stepfun"}
+	return []string{ProviderID, "step studio", "step2api", "stepstudio", "stepfun"}
 }
 
 func isOwnProviderKey(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case ProviderID, "stepstudio", "stepfun":
+	case ProviderID, "step studio", "step2api", "stepstudio", "stepfun":
 		return true
 	default:
 		return false

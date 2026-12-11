@@ -85,12 +85,12 @@ Studio 目录快照中的思考档位如下。客户端传入模型没有的高�
 
 ### 插件商店
 
-在 CPA 控制台的插件商店搜索 **Step Studio** 或 `step2api` 并安装，随后在插件配置里启用即可。
+在 CPA 控制台的插件商店搜索 **Step Studio OAuth** 或 `step-studio-oauth` 并安装，随后在插件配置里启用即可。
 
 ### 手动安装
 
 1. 从 [Releases](https://github.com/wenbaolu6666-design/cpa-plugin-step2api/releases) 下载对应平台的压缩包。
-2. 解压出动态库（Windows `step2api-*.dll`、Linux `.so`、macOS `.dylib`），放入 CPA 的
+2. 解压出动态库（Windows `step-studio-oauth.dll`、Linux `step-studio-oauth.so`、macOS `step-studio-oauth.dylib`），放入 CPA 的
    `cpa-core/plugins/<os>/<arch>/` 目录。
 3. 在 `config.yaml` 的 `plugins.configs` 下添加配置（见下方配置说明），保存后等待热加载或重启核心。
 
@@ -98,15 +98,15 @@ Studio 目录快照中的思考档位如下。客户端传入模型没有的高�
 
 ### 在 EasyCLIProxyAPI 添加账号
 
-1. 在 EasyCLIProxyAPI 的 **本地插件 → Step Studio** 点击 **账号授权**，或在 **OAuth 登录 → Step Studio** 点击 **添加账号**。
+1. 在 EasyCLIProxyAPI 的 **本地插件 → Step Studio OAuth** 点击 **账号授权**，或在 **OAuth 登录 → Step Studio OAuth** 点击 **添加账号**。
 2. 在官方 Studio 窗口完成登录。如果浏览器设为手动打开，可在授权弹窗点 **打开授权链接**。
 3. 返回客户端等待成功提示。CPA 保存凭据，并在访问令牌临近到期时尝试后台续期。同一账号再次登录时沿用原凭据文件和设置。
 
-已有的 `oauth/step2api-*.json` 凭据可以继续使用。刷新令牌已失效时，从同一个入口重新授权。若要导入自己的现有 Studio 凭据，可在 CPA 的凭据目录放入 JSON 文件，例如
+已有的 `oauth/step2api-*.json` 凭据可以继续使用。新授权的文件使用 `step-studio-<账号ID>.json`。刷新令牌已失效时，从同一个入口重新授权。若要导入自己的现有 Studio 凭据，可在 CPA 的凭据目录放入 JSON 文件，例如
 
 ```json
 {
-  "type": "step2api",
+  "type": "step-studio",
   "account_id": "my-step-account",
   "oasis_token": "<access JWT>...<refresh JWT>",
   "web_id": "<optional>"
@@ -120,7 +120,7 @@ plugins:
   enabled: true
   dir: "plugins"
   configs:
-    step2api:
+    step-studio-oauth:
       enabled: true
       base_url: "https://studio.stepfun.com"
       model_prefix: "step2api/"
@@ -200,7 +200,7 @@ OpenAI 兼容客户端使用 CPA 的 API 地址和访问密钥，模型填写 CP
 
 ```bash
 make test    # go vet + go test ./...
-make build   # 生成 bin/step2api.dll（c-shared）
+make build   # 生成 bin/step-studio-oauth.dll（c-shared）
 ```
 
 正式发布通过 GitHub Actions 构建 5 个平台（windows/linux/darwin × amd64/arm64），

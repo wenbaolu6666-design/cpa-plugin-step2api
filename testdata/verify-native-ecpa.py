@@ -185,7 +185,7 @@ def main(core, plugin, browser):
         work = Path(temp)
         plugin_dir = work / "plugins/linux/amd64"
         plugin_dir.mkdir(parents=True)
-        shutil.copy2(plugin, plugin_dir / "step2api.so")
+        shutil.copy2(plugin, plugin_dir / "step-studio-oauth.so")
         auth_dir = work / "oauth"
         auth_dir.mkdir()
         old = auth_dir / "step2api-legacy.json"
@@ -217,7 +217,7 @@ plugins:
   enabled: true
   dir: plugins
   configs:
-    step2api:
+    step-studio-oauth:
       enabled: true
       base_url: http://127.0.0.1:{studio.server_port}
       browser_path: {json.dumps(str(browser))}
@@ -246,11 +246,11 @@ plugins:
                 # No status, model, or quota request is made before this file changes.
                 refreshed = wait_for("idle host refresh and persisted credential", check_old_auth)
                 assert refreshed["note"] == "retain old credential settings"
-                assert refreshed["type"] == "step2api" and refreshed["oauth_provider"] == "step2api"
+                assert refreshed["type"] == "step-studio" and refreshed["oauth_provider"] == "step-studio"
                 assert StudioStub.refreshes == [("legacy-web", "Oasis-Token=" + StudioStub.old_token)]
                 print("PASS: existing credential renewed in the idle CPA host and retained its note", flush=True)
 
-                start = request("/v8/management/oauth/auth-url?provider=step2api&browser=none&auto_open=false", management=True)
+                start = request("/v8/management/oauth/auth-url?provider=step-studio&browser=none&auto_open=false", management=True)
                 query = urlencode({"state": start["state"]})
                 status_path = "/v8/management/oauth/status?" + query
                 assert request(status_path, management=True)["status"] == "wait"
@@ -269,14 +269,14 @@ plugins:
                 new = next(file for file in credentials if file != old)
                 persisted = json.loads(new.read_text())
                 assert persisted["oasis_token"] == browser_token
-                assert persisted["type"] == "step2api" and persisted["oauth_provider"] == "step2api"
+                assert persisted["type"] == "step-studio" and persisted["oauth_provider"] == "step-studio"
                 auth_rows = request("/v8/management/credentials", management=True)["files"]
                 studio_rows = [row for row in auth_rows if row.get("name") in {file.name for file in credentials}]
                 assert len(studio_rows) == 2
-                assert all(row.get("provider") == "step2api" and row.get("supports_quota") for row in studio_rows)
+                assert all(row.get("provider") == "step-studio" and row.get("supports_quota") for row in studio_rows)
                 print("PASS: existing and new credentials expose the renamed provider and still support quota", flush=True)
                 try:
-                    urlopen(url + "/v0/resource/plugins/step2api/accounts", timeout=3)
+                    urlopen(url + "/v0/resource/plugins/step-studio-oauth/accounts", timeout=3)
                     raise AssertionError("old account page is still served")
                 except HTTPError as err:
                     assert err.code == 404
@@ -285,8 +285,8 @@ plugins:
                 persisted["note"] = "preserve this account note"
                 new.write_text(json.dumps(persisted))
                 previous_webid = persisted["web_id"]
-                start = request("/v8/management/oauth/auth-url?provider=step2api&browser=default", management=True)
-                assert "/v0/resource/plugins/step2api/login/" in start["url"]
+                start = request("/v8/management/oauth/auth-url?provider=step-studio&browser=default", management=True)
+                assert "/v0/resource/plugins/step-studio-oauth/login/" in start["url"]
                 status_path = "/v8/management/oauth/status?" + urlencode({"state": start["state"]})
                 wait_for("automatic ECPA login without visiting the loopback URL", login_complete)
                 assert set(auth_dir.glob("*.json")) == {old, new}, "same account created a duplicate"
@@ -296,7 +296,7 @@ plugins:
 
                 row = next(row for row in request("/v8/management/credentials", management=True)["files"]
                            if row.get("name") == new.name)
-                quota = request("/v8/management/plugins/step2api/quota", management=True,
+                quota = request("/v8/management/plugins/step-studio-oauth/quota", management=True,
                                 data={"auth_index": row["auth_index"]})
                 windows = quota["groups"][0]["buckets"]
                 assert len(windows) == 4 and all(window.get("resetTime") for window in windows)
@@ -410,10 +410,10 @@ plugins:
                 assert StudioStub.tasks[-1]["model"]["config"] == {"thinking": False}
                 request("/v1/chat/completions", data=task)
                 assert StudioStub.tasks[-1]["model"]["config"] == {"thinking": True, "effort": "max"}
-                info = next(p for p in request("/v8/management/plugins", management=True)["plugins"] if p["id"] == "step2api")
+                info = next(p for p in request("/v8/management/plugins", management=True)["plugins"] if p["id"] == "step-studio-oauth")
                 assert info["metadata"]["name"] == "Step Studio OAuth", info["metadata"]["name"]
                 portals = {entry["identifier"]: entry["name"] for entry in info["oauth_provider_entries"]}
-                assert portals["step2api"] == "Step Studio", portals
+                assert portals["step-studio"] == "Step Studio", portals
                 fields = {field["name"]: field for field in info["metadata"]["config_fields"]}
                 assert {k for k in fields if k.startswith("playground_")} == {
                     "playground_thinking", "playground_effort", "playground_web_search", "playground_temperature",
@@ -425,7 +425,7 @@ plugins:
                     assert fields[name]["type"] == "enum" and fields[name]["enum_values"] == ["inherit", "true", "false"]
                 if schema_output := os.environ.get("STEP2API_SCHEMA_OUTPUT"):
                     Path(schema_output).write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
-                options_url = "/v8/management/config/plugins/configs/step2api"
+                options_url = "/v8/management/config/plugins/configs/step-studio-oauth"
                 old_config = request(options_url, management=True)
                 changed = dict(old_config, task_thinking="inherit", task_effort="low", default_thinking=True)
                 raw_options = Request(url + options_url, method="PUT", headers={
@@ -461,7 +461,7 @@ plugins:
                 def find_stream_usage():
                     records = request("/v8/management/observability/usage/queue?count=200", management=True)
                     return next((rec for rec in records if rec.get("endpoint") == "POST /v1/responses"
-                                 and rec.get("provider") == "step2api"
+                                 and rec.get("provider") == "step-studio"
                                  and rec.get("tokens", {}).get("total_tokens") != 93), None)
                 usage = wait_for("CPA usage queue record", find_stream_usage, timeout=8)["tokens"]
                 assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (20, 4, 24), usage

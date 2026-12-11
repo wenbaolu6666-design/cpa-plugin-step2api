@@ -11,7 +11,6 @@ import (
 	_ "image/png"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -397,7 +396,7 @@ func (p *Plugin) extractCredentialsWithSource(storageJSON []byte, metadata map[s
 		}
 	}
 	oauthDir := resolveOAuthDir()
-	if files, err := filepath.Glob(filepath.Join(oauthDir, "Step-Studio-*.json")); err == nil {
+	if files, err := studioCredentialFiles(oauthDir); err == nil {
 		for _, f := range files {
 			data, errRead := os.ReadFile(f)
 			if errRead != nil {

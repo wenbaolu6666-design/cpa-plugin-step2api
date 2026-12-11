@@ -7,14 +7,14 @@ import (
 )
 
 const (
-	PluginID          = "Step-Studio"
+	PluginID          = "step-studio-oauth"
 	PluginName        = "Step Studio"
 	PluginDisplayName = "Step Studio OAuth"
-	ProviderID        = "Step-Studio"
-	OAuthProviderID   = PluginID
+	ProviderID        = "step-studio"
+	OAuthProviderID   = ProviderID
 )
 
-var Version = "1.0.77"
+var Version = "1.0.78"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`
@@ -51,7 +51,7 @@ func DefaultPluginConfig() PluginConfig {
 	return PluginConfig{
 		Enabled:               true,
 		BaseURL:               "https://studio.stepfun.com",
-		ModelPrefix:           "Step-Studio/",
+		ModelPrefix:           "step2api/",
 		RouteUnprefixedModels: true,
 		PlanWeight:            3,
 		StudioWeight:          1,
@@ -60,7 +60,7 @@ func DefaultPluginConfig() PluginConfig {
 		DefaultThinking:       true,
 		DefaultEffort:         "medium",
 		SyncAuthFiles:         true,
-		DataDir:               "~/.Step-Studio",
+		DataDir:               "~/.step2api",
 		LoginTimeoutSeconds:   300,
 		StudioMaxConcurrency:  2,
 		StudioSlotWaitSeconds: 45,
@@ -77,16 +77,21 @@ func ParsePluginConfig(rawYAML []byte) (PluginConfig, error) {
 
 	var root struct {
 		Plugins struct {
-			Configs struct {
-				Step2API yaml.Node `yaml:"Step-Studio"`
-			} `yaml:"configs"`
+			Configs map[string]yaml.Node `yaml:"configs"`
 		} `yaml:"plugins"`
 	}
 
 	if err := yaml.Unmarshal(rawYAML, &root); err != nil {
 		return cfg, err
 	}
-	if node := root.Plugins.Configs.Step2API; node.Kind != 0 {
+	node := root.Plugins.Configs[PluginID]
+	if node.Kind == 0 {
+		node = root.Plugins.Configs["Step-Studio"]
+	}
+	if node.Kind == 0 {
+		node = root.Plugins.Configs["step2api"]
+	}
+	if node.Kind != 0 {
 		if err := node.Decode(&cfg); err != nil {
 			return DefaultPluginConfig(), err
 		}

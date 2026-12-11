@@ -14,12 +14,16 @@ on:
         description: "Build test artifacts without publishing a release"
         type: boolean
         default: false
+      build_only:
+        description: "Build release archives without publishing"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 env:
-  PLUGIN_ID: step2api
+  PLUGIN_ID: step-studio-oauth
   LLVM_MINGW_VERSION: "20261117"
 
 jobs:
@@ -154,7 +158,7 @@ jobs:
           STEP2API_SCHEMA_OUTPUT: ${{ runner.temp }}/step2api-schema.json
         run: |
           go build -o "$RUNNER_TEMP/step2api-test-browser" ./testdata/mock-browser
-          python3 testdata/verify-native-ecpa.py "$RUNNER_TEMP/step2api-test-core" out/step2api.so "$RUNNER_TEMP/step2api-test-browser"
+          python3 testdata/verify-native-ecpa.py "$RUNNER_TEMP/step2api-test-core" "out/$PLUGIN_ID.so" "$RUNNER_TEMP/step2api-test-browser"
 
       - name: Checkout unmodified ECPA v0.3.140
         if: inputs.test_only && matrix.goos == 'linux' && matrix.goarch == 'amd64'
@@ -189,7 +193,7 @@ jobs:
           path: ${{ runner.temp }}/step2api-stock-form
 
   release:
-    if: ${{ github.event_name == 'push' || !inputs.test_only }}
+    if: ${{ !inputs.build_only && (github.event_name == 'push' || !inputs.test_only) }}
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
@@ -227,7 +231,7 @@ jobs:
           packages=()
           for os in darwin linux windows; do
             for arch in amd64 arm64; do
-              packages+=("step2api_${RELEASE_TAG#v}_${os}_${arch}.zip")
+              packages+=("${PLUGIN_ID}_${RELEASE_TAG#v}_${os}_${arch}.zip")
             done
           done
           sha256sum "${packages[@]}" > checksums.txt

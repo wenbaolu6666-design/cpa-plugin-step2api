@@ -1,4 +1,4 @@
-PLUGIN_ID := step2api
+PLUGIN_ID := step-studio-oauth
 GIT_TAG := v1.0.0
 
 .PHONY: test build clean

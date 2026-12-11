@@ -56,7 +56,7 @@ func TestManagementRegistrationRouteBoundaries(t *testing.T) {
 func TestAccountFilenameUsesOnePortableComponent(t *testing.T) {
 	for _, id := range []string{"team-01", "Test Account", "工作账号", "example.test"} {
 		got, err := accountFilename(id)
-		if err != nil || got != "Step-Studio-"+id+".json" {
+		if err != nil || got != "step-studio-"+id+".json" {
 			t.Errorf("valid account ID %q: filename=%q, err=%v", id, got, err)
 		}
 	}
@@ -64,5 +64,16 @@ func TestAccountFilenameUsesOnePortableComponent(t *testing.T) {
 		if got, err := accountFilename(id); err != errInvalidAccountID || got != "" {
 			t.Errorf("invalid account ID %q: filename=%q, err=%v", id, got, err)
 		}
+	}
+}
+
+func TestStudioCredentialFilenameKeepsStableAccountID(t *testing.T) {
+	accountID := "step-example"
+	name, err := accountFilename(accountID)
+	if err != nil || name != "step-studio-example.json" {
+		t.Fatalf("canonical filename = %q, %v", name, err)
+	}
+	if studioCredentialFileID("step2api-"+accountID+".json") != accountID {
+		t.Fatal("legacy credential filename is not recognized")
 	}
 }

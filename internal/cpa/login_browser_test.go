@@ -80,7 +80,7 @@ func TestSaveStepFunAccount(t *testing.T) {
 	if payload.AccountID != "step-dev-abcd" {
 		t.Fatalf("account id = %q", payload.AccountID)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "Step-Studio-step-dev-abcd.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "step-studio-dev-abcd.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
