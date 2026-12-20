@@ -102,6 +102,9 @@ func (p *Plugin) HandleMethod(method string, raw []byte) (any, error) {
 	case pluginabi.MethodPluginQuiesce:
 		return map[string]any{"quiesced": true}, nil
 	case pluginabi.MethodPluginShutdown:
+		p.mu.Lock()
+		p.hostCall = nil
+		p.mu.Unlock()
 		p.cancel()
 		return map[string]any{"shutdown": true}, nil
 
@@ -201,14 +204,17 @@ func (p *Plugin) handleReload(raw []byte) (any, error) {
 }
 
 func (p *Plugin) callHost(method string, req any) ([]byte, error) {
-	if p.hostCall == nil {
+	p.mu.RLock()
+	hostCall := p.hostCall
+	p.mu.RUnlock()
+	if hostCall == nil {
 		return nil, fmt.Errorf("hostCall is nil")
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
-	rawResp, err := p.hostCall(method, payload)
+	rawResp, err := hostCall(method, payload)
 	if err != nil {
 		return nil, err
 	}
