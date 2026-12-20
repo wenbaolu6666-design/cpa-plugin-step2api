@@ -523,6 +523,93 @@ func (c *Client) StreamPlayground(
 	return readStudioStream(ctx, resp, nil)
 }
 
+func studioStreamError(data ErrorData) *APIError {
+	apiErr := &APIError{StatusCode: http.StatusInternalServerError, Code: 0, BizCode: data.Code, Message: data.Message, RiskDecision: data.RiskDecision, Raw: data.Raw}
+	if apiErr.BizCode == "CENSORED" || apiErr.BizCode == "SAFETY_BLOCK" || apiErr.BizCode == "SAFETY_REVIEW_FAILED" || apiErr.RiskDecision == "BLOCK" || apiErr.RiskDecision == "PASS" || strings.Contains(strings.ToLower(apiErr.Message), "safety review") {
+		apiErr.StatusCode = http.StatusBadRequest
+	}
+	return normalizeStudioAPIError(apiErr)
+}
+
+func normalizeStudioAPIError(apiErr *APIError) *APIError {
+	if apiErr == nil {
+		return nil
+	}
+	normalized := strings.ToLower(apiErr.Message)
+	if strings.Contains(normalized, "limit") && (apiErr.BizCode == "CENSORED" || apiErr.BizCode == "SAFETY_BLOCK" || strings.Contains(normalized, "concurrency")) {
+		return apiErr
+	}
+	if apiErr.RiskDecision == "BLOCK" || apiErr.RiskDecision == "PASS" || strings.Contains(normalized, "内容审核明确拦截") || strings.Contains(normalized, "明确拦截") || strings.Contains(normalized, "内容审核拦截") || strings.Contains(normalized, "审核拦截为异常") {
+		apiErr.RiskDecision = strings.ToUpper(strings.TrimSpace(apiErr.RiskDecision))
+		if apiErr.RiskDecision == "" && apiErr.BizCode == "" {
+			apiErr.BizCode = "SAFETY_BLOCK"
+		}
+	} else if strings.Contains(normalized, "safety") && strings.Contains(normalized, "review") && strings.Contains(normalized, "did not pass") {
+		apiErr.RiskDecision = "BLOCK"
+	} else if strings.Contains(normalized, "审核未能完成") || (apiErr.BizCode == "CENSORED" && apiErr.RiskDecision == "" && strings.Contains(normalized, "未完成")) {
+		apiErr.BizCode = "SAFETY_REVIEW_FAILED"
+	} else if strings.Contains(normalized, "safety") && strings.Contains(normalized, "review") && strings.Contains(normalized, "failed") {
+		apiErr.BizCode = "SAFETY_REVIEW_FAILED"
+	}
+	if apiErr.BizCode == "SAFETY_REVIEW_FAILED" || strings.Contains(normalized, "未完成内容审核") || strings.Contains(normalized, "审核被中断") {
+		apiErr.BizCode = "SAFETY_REVIEW_FAILED"
+	}
+	if apiErr.RiskDecision == "BLOCK" && apiErr.BizCode == "" {
+		apiErr.BizCode = "SAFETY_BLOCK"
+	}
+	apiErr.Message = StudioReviewMessage(apiErr)
+	return apiErr
+}
+
+func StudioReviewMessage(apiErr *APIError) string {
+	if apiErr == nil {
+		return ""
+	}
+	switch apiErr.RiskDecision {
+	case "BLOCK":
+		if strings.Contains(strings.ToLower(apiErr.Message), "limit") {
+			return apiErr.Message
+		}
+		return "StepFun 内容审核明确拦截，本轮已停止。若确认是正常内容，请向服务方反馈。"
+	case "PASS":
+		return "StepFun 内容审核返回异常时不放行，本轮已停止。请稍后重试。"
+	}
+	if apiErr.BizCode == "SAFETY_REVIEW_FAILED" || strings.Contains(strings.ToLower(apiErr.Message), "未完成内容审核") {
+		return "StepFun 未完成内容审核；未确认具体拦截结论，本轮已停止。"
+	}
+	if apiErr.BizCode == "CENSORED" {
+		return "StepFun 内容审核未通过，本轮已停止。若确认是正常内容，请向服务方反馈。"
+	}
+	return apiErr.Message
+}
+
+func parseStudioStreamError(data json.RawMessage) *APIError {
+	var errData ErrorData
+	_ = json.Unmarshal(data, &errData)
+	if errData.RiskDecision == "" {
+		var nested struct {
+			Data struct {
+				RiskDecision string `json:"risk_decision"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(data, &nested) == nil {
+			errData.RiskDecision = nested.Data.RiskDecision
+		}
+	}
+	return normalizeStudioAPIError(studioStreamError(errData))
+}
+
+func normalizeStudioHTTPError(code int, bizCode, message, decision string, body []byte) *APIError {
+	apiErr := normalizeStudioAPIError(studioStreamError(ErrorData{Code: bizCode, Message: message, RiskDecision: decision, Raw: string(body)}))
+	apiErr.Code = code
+	apiErr.StatusCode = http.StatusBadRequest
+	return apiErr
+}
+
+func ReadStudioStreamForTest(ctx context.Context, resp *http.Response) (<-chan StudioEvent, <-chan error, error) {
+	return readStudioStream(ctx, resp, nil)
+}
+
 func readStudioStream(ctx context.Context, resp *http.Response, stopIncomplete func()) (<-chan StudioEvent, <-chan error, error) {
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
@@ -535,15 +622,8 @@ func readStudioStream(ctx context.Context, resp *http.Response, stopIncomplete f
 				RiskDecision string `json:"risk_decision"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(errBytes, &apiErrPayload) == nil && apiErrPayload.BizCode != "" {
-			return nil, nil, &APIError{
-				StatusCode:   resp.StatusCode,
-				Code:         apiErrPayload.Code,
-				BizCode:      apiErrPayload.BizCode,
-				Message:      apiErrPayload.Message,
-				RiskDecision: apiErrPayload.Data.RiskDecision,
-				Raw:          string(errBytes),
-			}
+		if json.Unmarshal(errBytes, &apiErrPayload) == nil && (apiErrPayload.BizCode != "" || apiErrPayload.Data.RiskDecision != "") {
+			return nil, nil, normalizeStudioHTTPError(apiErrPayload.Code, apiErrPayload.BizCode, apiErrPayload.Message, apiErrPayload.Data.RiskDecision, errBytes)
 		}
 		return nil, nil, fmt.Errorf("upstream stream returned http %d: %s", resp.StatusCode, string(errBytes))
 	}
@@ -588,17 +668,7 @@ func readStudioStream(ctx context.Context, resp *http.Response, stopIncomplete f
 					var ev StudioEvent
 					if err := json.Unmarshal([]byte(eventData.String()), &ev); err == nil {
 						if ev.Type == EventError {
-							var errData ErrorData
-							_ = json.Unmarshal(ev.Data, &errData)
-							statusCode := http.StatusInternalServerError
-							if errData.Code == "CENSORED" {
-								statusCode = http.StatusBadRequest
-							}
-							errCh <- &APIError{
-								StatusCode: statusCode,
-								BizCode:    errData.Code,
-								Message:    errData.Message,
-							}
+							errCh <- parseStudioStreamError(ev.Data)
 							return
 						}
 						select {
@@ -626,8 +696,9 @@ func readStudioStream(ctx context.Context, resp *http.Response, stopIncomplete f
 
 		if eventData.Len() > 0 {
 			var ev StudioEvent
-			if err := json.Unmarshal([]byte(eventData.String()), &ev); err == nil {
-				eventsCh <- ev
+			if json.Unmarshal([]byte(eventData.String()), &ev) == nil && ev.Type == EventError {
+				errCh <- parseStudioStreamError(ev.Data)
+				return
 			}
 		}
 	}()

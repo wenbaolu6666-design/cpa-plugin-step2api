@@ -14,7 +14,7 @@ const (
 	OAuthProviderID   = ProviderID
 )
 
-var Version = "1.0.78"
+var Version = "1.0.78-test.safety-task.1"
 
 type PluginConfig struct {
 	Enabled                    bool       `yaml:"enabled"`

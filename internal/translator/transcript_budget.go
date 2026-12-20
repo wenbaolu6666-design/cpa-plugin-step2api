@@ -11,6 +11,7 @@ import (
 // separated from its result, and omitted work is summarised instead of being
 // silently replaced by a hole in the middle of the conversation.
 type TranscriptTrim struct {
+	Unfit             bool // no safe representation fits; caller must not send a partial transcript
 	Omitted           bool
 	DroppedMessages   int
 	DroppedResults    int
@@ -21,8 +22,9 @@ type TranscriptTrim struct {
 }
 
 const transcriptInstruction = "### Instruction\n" +
-	"Continue from the most recent context above. Everything shown above is already DONE: " +
-	"do not repeat those steps, do not re-run the same discovery commands, and do not restate the plan. " +
+	"Continue the outstanding user task. A tool result records an attempt, not completion of the whole task. " +
+	"For steps already completed successfully, " +
+	"do not repeat those steps, do not re-run the same discovery commands, and do not just restate the plan. " +
 	"Reply to the final user message."
 
 const transcriptOmittedHeader = "### Earlier work already completed (details omitted to fit the upstream length limit)"
@@ -68,6 +70,32 @@ type compressStats struct {
 	Reclaimed  int
 }
 
+// Keep the newest two user messages, the nearest plain assistant message
+// between them (the plan being approved), and the latest plain assistant
+// message after the newest request (e.g. a pending commitment). Preserve
+// chronology; this selects by role boundaries, not guessed language/intent.
+func taskAnchorIndices(messages []ChatMessage) map[int]bool {
+	out := make(map[int]bool, 4)
+	users := 0
+	var gotAssistant [2]bool
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg := messages[i]
+		if msg.Role == "user" {
+			out[i] = true
+			users++
+			if users == 2 {
+				break
+			}
+			continue
+		}
+		if !gotAssistant[users] && msg.Role == "assistant" && len(msg.ToolCalls) == 0 && strings.TrimSpace(msg.Content) != "" {
+			out[i] = true
+			gotAssistant[users] = true
+		}
+	}
+	return out
+}
+
 // compressToolResults shortens verbose tool results to their head and tail so
 // every executed step stays visible to the model. Deleting whole steps is what
 // makes the model redo work it already finished, so compression is preferred.
@@ -75,7 +103,11 @@ func compressToolResults(messages []ChatMessage, head, tail int) ([]ChatMessage,
 	out := make([]ChatMessage, len(messages))
 	copy(out, messages)
 	stats := compressStats{}
+	anchors := taskAnchorIndices(messages)
 	for i := range out {
+		if anchors[i] {
+			continue
+		}
 		if out[i].Role == "assistant" && len(out[i].ToolCalls) > 0 {
 			compressedCalls := make([]any, len(out[i].ToolCalls))
 			for j, call := range out[i].ToolCalls {
@@ -179,7 +211,7 @@ func RenderTranscriptWithin(messages []ChatMessage, maxBytes int) (string, Trans
 	for _, level := range [][2]int{{1024, 1024}, {512, 512}, {256, 256}, {128, 128}, {64, 64}} {
 		compressed, stats := compressToolResults(original, level[0], level[1])
 		if stats.Compressed == 0 {
-			break
+			continue
 		}
 		rendered := RenderTranscript(compressed)
 		if len(rendered) <= maxBytes {
@@ -218,23 +250,45 @@ func RenderTranscriptWithin(messages []ChatMessage, maxBytes int) (string, Trans
 
 	kept := make([]bool, len(units))
 	used := 0
+	// The latest user turn owns the outstanding task even when the wire
+	// transcript ends in tool results. Reserve it before spending the budget
+	// on recent units; keep it in chronological order and emit it only once.
+	pin := func(u int) {
+		if kept[u] {
+			return
+		}
+		kept[u] = true
+		for _, idx := range units[u] {
+			used += len(blocks[idx]) + 2
+		}
+	}
+	// The current task and most recent group are indivisible.
+	pin(len(units) - 1)
+	anchors := taskAnchorIndices(original)
+	for u, unit := range units {
+		if anchors[unit[0]] {
+			pin(u)
+		}
+	}
+	// The ledger is optional. Let mandatory units borrow its reservation.
+	if used > keepBudget {
+		keepBudget = used
+	}
 	for u := len(units) - 1; u >= 0; u-- {
+		if kept[u] {
+			continue
+		}
 		size := 0
 		for _, idx := range units[u] {
 			size += len(blocks[idx]) + 2
 		}
-		if used > 0 && used+size > keepBudget {
+		if used+size > keepBudget {
 			break
 		}
-		kept[u] = true
-		used += size
+		pin(u)
 	}
-	if len(units) > 0 && !kept[len(units)-1] {
-		kept[len(units)-1] = true
-	}
-	if len(units) > 1 && !kept[0] && messages[0].Role == "user" && used+len(blocks[0])+2 <= keepBudget {
-		kept[0] = true
-		used += len(blocks[0]) + 2
+	if !kept[0] && messages[0].Role == "user" && used+len(blocks[0])+2 <= keepBudget {
+		pin(0)
 	}
 
 	var ledger []string
@@ -288,15 +342,45 @@ func RenderTranscriptWithin(messages []ChatMessage, maxBytes int) (string, Trans
 	parts = append(parts, transcriptInstruction)
 
 	out := strings.Join(parts, "\n\n")
+	if len(out) > maxBytes && droppedMessages > 0 {
+		// First shed optional ledger text, never bytes from a message group.
+		parts[0] = "[Earlier transcript omitted.]"
+		out = strings.Join(parts, "\n\n")
+	}
 	if len(out) > maxBytes {
-		fallback := compression
-		fallback.Omitted = true
-		fallback.DroppedMessages = len(messages)
-		return TruncateUTF8Tail(full, maxBytes), fallback
+		return "", TranscriptTrim{Unfit: true}
 	}
 	compression.Omitted = true
 	compression.DroppedMessages = droppedMessages
 	compression.DroppedResults = droppedResults
 	compression.LedgerEntries = len(ledger)
 	return out, compression
+}
+
+// MinimumContinuation is the last safe representation before rejecting a turn.
+// Keep required message units and all call/result IDs; compress verbose tool
+// values, never plain user requests or their associated assistant replies.
+func MinimumContinuation(messages []ChatMessage) string {
+	if len(messages) == 0 {
+		return ""
+	}
+	compressed, _ := compressToolResults(messages, 64, 64)
+	units := transcriptUnits(messages)
+	anchors := taskAnchorIndices(messages)
+	parts := []string{}
+	omitted := false
+	for u, unit := range units {
+		if !anchors[unit[0]] && u != len(units)-1 {
+			omitted = true
+			continue
+		}
+		for _, idx := range unit {
+			parts = append(parts, renderTranscriptBlock(compressed[idx]))
+		}
+	}
+	if omitted {
+		parts = append([]string{"[Earlier transcript omitted.]"}, parts...)
+	}
+	parts = append(parts, transcriptInstruction)
+	return strings.Join(parts, "\n\n")
 }

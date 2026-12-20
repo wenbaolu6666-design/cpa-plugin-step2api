@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -97,7 +98,7 @@ func (p *Plugin) acquireStudioSlot(ctx context.Context) (func(), error) {
 }
 func isInvalidBodyError(err error) bool {
 	apiErr, ok := err.(*stepstudio.APIError)
-	if !ok || apiErr == nil {
+	if !ok || apiErr == nil || isSafetyReviewError(err) {
 		return false
 	}
 	msg := strings.ToLower(apiErr.Message)
@@ -107,7 +108,7 @@ func isInvalidBodyError(err error) bool {
 
 func isConcurrencyLimitError(err error) bool {
 	apiErr, ok := err.(*stepstudio.APIError)
-	if !ok || apiErr == nil {
+	if !ok || apiErr == nil || isSafetyReviewError(err) {
 		return false
 	}
 	msg := strings.ToLower(apiErr.Message)
@@ -119,7 +120,16 @@ func isSafetyReviewError(err error) bool {
 	if !ok || apiErr == nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(apiErr.Message), "safety review")
+	switch apiErr.RiskDecision {
+	case "BLOCK", "PASS", "REVIEW", "ERROR":
+		return true
+	}
+	switch apiErr.BizCode {
+	case "CENSORED", "SAFETY_REVIEW_FAILED":
+		return true
+	}
+	msg := strings.ToLower(apiErr.Message)
+	return strings.Contains(msg, "safety review") && (strings.Contains(msg, "failed") || strings.Contains(msg, "did not pass"))
 }
 
 // splitModelAndEffortSuffix separates an optional parenthesized thinking suffix
@@ -220,7 +230,7 @@ func fitPlaygroundChatRequest(
 	toolProtocol string,
 	maxBodyBytes int,
 	messages []translator.ChatMessage,
-) stepstudio.PlaygroundChatRequest {
+) (stepstudio.PlaygroundChatRequest, error) {
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = maxStudioRequestBodyBytes
 	}
@@ -244,10 +254,6 @@ func fitPlaygroundChatRequest(
 		chatReq.SystemPrompt = buildSystem(curBase)
 	}
 
-	if len(chatReq.Content)*2+len(chatReq.SystemPrompt)*2+4096 <= maxBodyBytes {
-		return chatReq
-	}
-
 	marshaledLen := func(candidate stepstudio.PlaygroundChatRequest) int {
 		body, err := json.Marshal(stepstudio.TurnStreamBody{
 			ConversationID: convID,
@@ -262,7 +268,7 @@ func fitPlaygroundChatRequest(
 
 	curLen := marshaledLen(chatReq)
 	if curLen <= maxBodyBytes {
-		return chatReq
+		return chatReq, nil
 	}
 
 	sysOnly := chatReq
@@ -281,38 +287,38 @@ func fitPlaygroundChatRequest(
 	}
 
 	origContent := chatReq.Content
-	sysOverhead := marshaledLen(stepstudio.PlaygroundChatRequest{
-		Model:           chatReq.Model,
-		Content:         "",
-		SystemPrompt:    chatReq.SystemPrompt,
-		AssetIDs:        chatReq.AssetIDs,
-		EnableWebSearch: chatReq.EnableWebSearch,
-	})
-	contentBudget := maxBodyBytes - sysOverhead - 2048
-	if contentBudget < 2048 {
-		contentBudget = 2048
-	}
-
-	for attempt := 0; attempt < 8; attempt++ {
+	empty := chatReq
+	empty.Content = ""
+	contentBudget := maxBodyBytes - marshaledLen(empty)
+	for contentBudget > 0 {
 		if len(messages) > 0 {
-			chatReq.Content, _ = translator.RenderTranscriptWithin(messages, contentBudget)
+			var trim translator.TranscriptTrim
+			chatReq.Content, trim = translator.RenderTranscriptWithin(messages, contentBudget)
+			if trim.Unfit {
+				break
+			}
 		} else {
 			chatReq.Content = translator.TruncateUTF8HeadTail(origContent, contentBudget)
 		}
 		if strings.TrimSpace(chatReq.Content) == "" {
-			chatReq.Content = "…"
+			chatReq.Content = "."
 		}
 		curLen = marshaledLen(chatReq)
 		if curLen <= maxBodyBytes {
-			return chatReq
+			return chatReq, nil
 		}
+		// Shrink monotonically even when JSON escaping dominates.
 		contentBudget = contentBudget * 70 / 100
-		if contentBudget < 1024 {
-			chatReq.Content = translator.TruncateUTF8Tail(origContent, 1024)
-			break
+	}
+	// A coarse budget step can skip a feasible window when JSON escaping
+	// dominates. Check mandatory units at their exact wire size before 413.
+	if len(messages) > 0 {
+		chatReq.Content = translator.MinimumContinuation(messages)
+		if marshaledLen(chatReq) <= maxBodyBytes {
+			return chatReq, nil
 		}
 	}
-	return chatReq
+	return stepstudio.PlaygroundChatRequest{}, pluginabi.NewError("context_length_exceeded", fmt.Sprintf("current task, latest tool group, or fixed request fields cannot fit in %d wire bytes", maxBodyBytes), http.StatusRequestEntityTooLarge)
 }
 
 func pluginErrorFromUpstreamErr(err error) *pluginabi.Error {
@@ -320,27 +326,27 @@ func pluginErrorFromUpstreamErr(err error) *pluginabi.Error {
 	if !ok || apiErr == nil {
 		return nil
 	}
-	if apiErr.BizCode == "CENSORED" || strings.EqualFold(apiErr.RiskDecision, "BLOCK") {
-		msg := "StepFun 内容审核拦截: " + apiErr.Message
-		if apiErr.RiskDecision != "" {
-			msg += " (risk_decision=" + apiErr.RiskDecision + ")"
+	message := strings.ToLower(apiErr.Message)
+	if strings.Contains(message, "limit") && (apiErr.RiskDecision == "BLOCK" || strings.Contains(message, "审核拦截") || apiErr.BizCode == "SAFETY_BLOCK") {
+		return pluginabi.NewError("upstream_error", stepstudio.StudioReviewMessage(apiErr), apiErr.StatusCode)
+	}
+	if isSafetyReviewError(err) {
+		status := http.StatusServiceUnavailable
+		if apiErr.RiskDecision == "BLOCK" || apiErr.RiskDecision == "PASS" || apiErr.StatusCode == http.StatusBadRequest {
+			status = http.StatusBadRequest
 		}
-		return pluginabi.NewError("content_filter", msg, http.StatusBadRequest)
+		if apiErr.RiskDecision == "" && apiErr.BizCode == "" && strings.Contains(message, "safety review failed") {
+			apiErr.BizCode = "SAFETY_REVIEW_FAILED"
+		}
+		mapped := pluginabi.NewError("upstream_safety_review", stepstudio.StudioReviewMessage(apiErr), status)
+		mapped.Retryable = apiErr.RiskDecision == "REVIEW" || apiErr.BizCode == "SAFETY_REVIEW_FAILED"
+		return mapped
 	}
 	status := apiErr.StatusCode
 	if status == 0 {
 		status = http.StatusBadGateway
 	}
-	if isSafetyReviewError(err) {
-		msg := "StepFun Studio 内容安全审核未通过（safety review failed），请稍后重试或改写措辞后重试。"
-		safetyErr := pluginabi.NewError("upstream_safety_review", msg, http.StatusServiceUnavailable)
-		safetyErr.Retryable = true
-		return safetyErr
-	}
 	if isConcurrencyLimitError(err) {
-		// 429/503 are retried by CPA Core for minutes (request-retry), which
-		// looks like a stalled request. 409 is outside the retry list and
-		// surfaces the concurrency message immediately.
 		return pluginabi.NewError("upstream_concurrency", "StepFun Studio 并发已满（"+apiErr.Message+"）。插件已自动排队重试仍未拿到槽位；可调低 studio_max_concurrency、加大 upstream_concurrency_wait_seconds，或稍后重试", http.StatusConflict)
 	}
 	if status == http.StatusTooManyRequests {
@@ -530,6 +536,7 @@ func streamWithConcurrencyRetry(
 }
 
 func startPlaygroundWithFallback(
+	plugin *Plugin,
 	ctx context.Context,
 	client *stepstudio.Client,
 	convID string,
@@ -540,40 +547,74 @@ func startPlaygroundWithFallback(
 	turnMessages []translator.ChatMessage,
 	budget time.Duration,
 ) (<-chan stepstudio.StudioEvent, <-chan error, error) {
-	emitRequestDiag(rawPayload, extracted, baseReq.Content)
-	fitted := fitPlaygroundChatRequest(convID, baseReq, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes, turnMessages)
-	emitFitDiag("primary", convID, baseReq.Content, fitted, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes)
+	emitRequestDiag(plugin, rawPayload, extracted, baseReq.Content)
+	fitted, fitErr := fitPlaygroundChatRequest(convID, baseReq, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes, turnMessages)
+	if fitErr != nil {
+		return nil, nil, fitErr
+	}
+	emitFitDiag(plugin, "primary", convID, baseReq.Content, fitted, extracted.BaseSystem, extracted.ToolProtocol, maxStudioRequestBodyBytes)
 	eventsCh, errCh, err := streamWithConcurrencyRetry(ctx, client, convID, fitted, budget)
+	if isSafetyReviewError(err) {
+		emitUpstreamDiag(plugin, "primary", convID, fitted, err.(*stepstudio.APIError))
+	}
 	if err != nil && isSafetyReviewError(err) {
+		retryable, _ := err.(*stepstudio.APIError)
+		if retryable.RiskDecision == "BLOCK" || retryable.RiskDecision == "PASS" || retryable.BizCode == "CENSORED" || retryable.BizCode == "SAFETY_BLOCK" {
+			emitUpstreamDiag(plugin, "primary-final", convID, fitted, retryable)
+			return nil, nil, err
+		}
 		select {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		case <-time.After(800 * time.Millisecond):
 		}
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, fitted, budget)
+		if isSafetyReviewError(err) {
+			emitUpstreamDiag(plugin, "primary-retry", convID, fitted, err.(*stepstudio.APIError))
+		}
 		if err != nil && isSafetyReviewError(err) {
+			retryable, _ := err.(*stepstudio.APIError)
+			if retryable.RiskDecision == "BLOCK" || retryable.RiskDecision == "PASS" || retryable.BizCode == "CENSORED" || retryable.BizCode == "SAFETY_BLOCK" {
+				emitUpstreamDiag(plugin, "primary-retry-final", convID, fitted, retryable)
+				return nil, nil, err
+			}
 			soft := extracted.SoftToolProtocol
 			if soft == "" {
 				soft = extracted.ToolProtocol
 			}
 			softReq := baseReq
 			softReq.EnableWebSearch = false
-			softReq = fitPlaygroundChatRequest(convID, softReq, "", soft, 300*1024, turnMessages)
-			emitFitDiag("soft-protocol", convID, baseReq.Content, softReq, "", soft, 300*1024)
+			softReq, fitErr = fitPlaygroundChatRequest(convID, softReq, "", soft, 300*1024, turnMessages)
+			if fitErr != nil {
+				return nil, nil, fitErr
+			}
+			emitFitDiag(plugin, "soft-protocol", convID, baseReq.Content, softReq, "", soft, 300*1024)
 			eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, softReq, budget)
+			if isSafetyReviewError(err) {
+				emitUpstreamDiag(plugin, "soft-protocol", convID, softReq, err.(*stepstudio.APIError))
+			}
 		}
 	}
 	if err != nil && isInvalidBodyError(err) {
 		retryReq := baseReq
 		retryReq.EnableWebSearch = false
-		retryReq = fitPlaygroundChatRequest(convID, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024, turnMessages)
-		emitFitDiag("invalid-body-450k", convID, baseReq.Content, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024)
+		retryReq, fitErr = fitPlaygroundChatRequest(convID, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024, turnMessages)
+		if fitErr != nil {
+			return nil, nil, fitErr
+		}
+		emitFitDiag(plugin, "invalid-body-450k", convID, baseReq.Content, retryReq, extracted.BaseSystem, extracted.ToolProtocol, 450*1024)
 		eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, retryReq, budget)
 		if err != nil && isInvalidBodyError(err) {
 			retryReq2 := baseReq
 			retryReq2.EnableWebSearch = false
-			retryReq2 = fitPlaygroundChatRequest(convID, retryReq2, "", extracted.ToolProtocol, 150*1024, turnMessages)
-			emitFitDiag("invalid-body-150k", convID, baseReq.Content, retryReq2, "", extracted.ToolProtocol, 150*1024)
+			retryReq2, fitErr = fitPlaygroundChatRequest(convID, retryReq2, "", extracted.ToolProtocol, 150*1024, turnMessages)
+			if fitErr != nil {
+				return nil, nil, fitErr
+			}
+			emitFitDiag(plugin, "invalid-body-150k", convID, baseReq.Content, retryReq2, "", extracted.ToolProtocol, 150*1024)
 			eventsCh, errCh, err = streamWithConcurrencyRetry(ctx, client, convID, retryReq2, budget)
 		}
 	}
@@ -607,7 +648,11 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 	if err != nil {
 		cancel()
 		releaseSlot()
-		if !isConcurrencyLimitError(err) {
+		var localErr *pluginabi.Error
+		if errors.As(err, &localErr) && localErr.Code == "context_length_exceeded" {
+			return nil, localErr
+		}
+		if !isConcurrencyLimitError(err) && !isSafetyReviewError(err) {
 			p.noteStudioUpstreamFailure(model.ID, err)
 		}
 		if pErr := pluginErrorFromUpstreamErr(err); pErr != nil {
@@ -668,7 +713,7 @@ func (p *Plugin) handleExecutorExecuteStream(raw []byte) (any, error) {
 			}
 		}
 		if sErr := <-errCh; sErr != nil {
-			if !isConcurrencyLimitError(sErr) {
+			if !isConcurrencyLimitError(sErr) && !isSafetyReviewError(sErr) {
 				p.noteStudioUpstreamFailure(model.ID, sErr)
 			}
 			pErr := pluginErrorFromUpstreamErr(sErr)
@@ -732,7 +777,11 @@ func (p *Plugin) handleExecutorExecute(raw []byte) (any, error) {
 	}()
 	eventsCh, errCh, err := p.openStudioTurn(ctx, client, model, req.Model, req.Payload, extracted, conversationSessionKey(req.Metadata, authFile, model.ID))
 	if err != nil {
-		if !isConcurrencyLimitError(err) {
+		var localErr *pluginabi.Error
+		if errors.As(err, &localErr) && localErr.Code == "context_length_exceeded" {
+			return nil, localErr
+		}
+		if !isConcurrencyLimitError(err) && !isSafetyReviewError(err) {
 			p.noteStudioUpstreamFailure(model.ID, err)
 		}
 		if pErr := pluginErrorFromUpstreamErr(err); pErr != nil {
@@ -876,7 +925,7 @@ eventLoop:
 
 	if !earlyCut {
 		if sErr := <-errCh; sErr != nil {
-			if !isConcurrencyLimitError(sErr) {
+			if !isConcurrencyLimitError(sErr) && !isSafetyReviewError(sErr) {
 				p.noteStudioUpstreamFailure(model.ID, sErr)
 			}
 			if pErr := pluginErrorFromUpstreamErr(sErr); pErr != nil {

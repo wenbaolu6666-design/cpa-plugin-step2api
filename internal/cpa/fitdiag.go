@@ -3,8 +3,11 @@ package cpa
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/WenPaul/cpa-plugin-step2api/internal/pluginabi"
 	"github.com/WenPaul/cpa-plugin-step2api/internal/stepstudio"
@@ -16,16 +19,47 @@ import (
 
 type diagSinkFunc func(level string, message string, fields map[string]any)
 
-var diagSink diagSinkFunc
+var (
+	diagMu   sync.RWMutex
+	diagSink diagSinkFunc
+)
 
-// SetDiagSink installs the diagnostics sink used by request/fit diagnostics.
-func SetDiagSink(fn diagSinkFunc) { diagSink = fn }
+// SetDiagSink replaces the shared sink used by non-plugin diagnostics.
+func SetDiagSink(fn diagSinkFunc) {
+	diagMu.Lock()
+	defer diagMu.Unlock()
+	diagSink = fn
+}
+
+func emitDiagnostic(sink diagSinkFunc, level string, message string, fields map[string]any) {
+	defer func() { _ = recover() }()
+	if sink != nil {
+		sink(level, message, fields)
+		return
+	}
+	diagMu.RLock()
+	fallback := diagSink
+	diagMu.RUnlock()
+	if fallback != nil {
+		fallback(level, message, fields)
+	}
+}
+
+func emitDiagFor(plugin *Plugin, level string, message string, fields map[string]any) {
+	if plugin != nil {
+		plugin.diagMu.Lock()
+		sink := plugin.diag
+		plugin.diagMu.Unlock()
+		if sink != nil {
+			emitDiagnostic(sink, level, message, fields)
+			return
+		}
+	}
+	emitDiag(level, message, fields)
+}
 
 func emitDiag(level string, message string, fields map[string]any) {
-	if diagSink != nil {
-		defer func() { _ = recover() }()
-		diagSink(level, message, fields)
-	}
+	emitDiagnostic(nil, level, message, fields)
 }
 
 const (
@@ -103,12 +137,9 @@ func transcriptCallIDs(s string) []string {
 }
 
 // emitRequestDiag reports what the host handed to the plugin before fitting.
-func emitRequestDiag(rawPayload []byte, extracted *translator.ExtractedRequest, transcript string) {
-	if diagSink == nil {
-		return
-	}
+func emitRequestDiag(plugin *Plugin, rawPayload []byte, extracted *translator.ExtractedRequest, transcript string) {
 	defer func() { _ = recover() }()
-	emitDiag("info", "Step-Studio request diag", map[string]any{
+	emitDiagFor(plugin, "info", "Step-Studio request diag", map[string]any{
 		"payload_bytes":       len(rawPayload),
 		"messages":            len(extracted.Messages),
 		"tools":               len(extracted.Tools),
@@ -121,10 +152,7 @@ func emitRequestDiag(rawPayload []byte, extracted *translator.ExtractedRequest, 
 }
 
 // emitFitDiag reports one fitPlaygroundChatRequest outcome.
-func emitFitDiag(attempt string, convID string, before string, after stepstudio.PlaygroundChatRequest, baseSystem string, toolProtocol string, maxBodyBytes int) {
-	if diagSink == nil {
-		return
-	}
+func emitFitDiag(plugin *Plugin, attempt string, convID string, before string, after stepstudio.PlaygroundChatRequest, baseSystem string, toolProtocol string, maxBodyBytes int) {
 	defer func() { _ = recover() }()
 	body, err := json.Marshal(stepstudio.TurnStreamBody{ConversationID: convID, Kind: "chat", Chat: after})
 	bodyBytes := -1
@@ -146,7 +174,7 @@ func emitFitDiag(attempt string, convID string, before string, after stepstudio.
 	if len(after.Content) < len(before) {
 		level = "warn"
 	}
-	emitDiag(level, "Step-Studio fit diag", map[string]any{
+	emitDiagFor(plugin, level, "Step-Studio fit diag", map[string]any{
 		"attempt":             attempt,
 		"content_before":      len(before),
 		"content_after":       len(after.Content),
@@ -166,7 +194,26 @@ func emitFitDiag(attempt string, convID string, before string, after stepstudio.
 	})
 }
 
-func (p *Plugin) diagSink(level string, message string, fields map[string]any) {
+func emitUpstreamDiag(plugin *Plugin, attempt string, convID string, req stepstudio.PlaygroundChatRequest, reviewErr *stepstudio.APIError) {
+	defer func() { _ = recover() }()
+	decision := "inconclusive"
+	if reviewErr != nil && strings.TrimSpace(reviewErr.RiskDecision) != "" {
+		decision = strings.ToUpper(strings.TrimSpace(reviewErr.RiskDecision))
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(req.Content))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(req.SystemPrompt))
+	emitDiagFor(plugin, "warn", "Step-Studio upstream review diag", map[string]any{
+		"attempt": attempt, "conv_id": convID, "review_decision": decision,
+		"wire_hash":     strconv.FormatUint(h.Sum64(), 16),
+		"content_bytes": len(req.Content), "system_bytes": len(req.SystemPrompt),
+		"has_truncation": strings.Contains(req.Content, "[Earlier transcript omitted.]"),
+		"review_outcome": reviewErr.RiskDecision,
+	})
+}
+
+func (p *Plugin) logLine(level string, message string, fields map[string]any) {
 	keys := make([]string, 0, len(fields))
 	for key := range fields {
 		keys = append(keys, key)

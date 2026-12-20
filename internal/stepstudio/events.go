@@ -109,6 +109,8 @@ type FinalData struct {
 }
 
 type ErrorData struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code         string `json:"code"`
+	Message      string `json:"message"`
+	RiskDecision string `json:"risk_decision,omitempty"`
+	Raw          string `json:"-"`
 }

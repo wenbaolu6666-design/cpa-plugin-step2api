@@ -1,7 +1,11 @@
 package cpa
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +31,11 @@ func TestFitPlaygroundChatRequestPreservesToolProtocolUnder1MiB(t *testing.T) {
 		AssetIDs:     []string{},
 	}
 
-	fitted := fitPlaygroundChatRequest("conv_123", req, baseSys, toolProto, maxStudioRequestBodyBytes, nil)
+	fitted, fitErr := fitPlaygroundChatRequest("conv_123", req, baseSys, toolProto, maxStudioRequestBodyBytes, nil)
+
+	if fitErr != nil {
+		t.Fatal(fitErr)
+	}
 	body, err := json.Marshal(stepstudio.TurnStreamBody{
 		ConversationID: "conv_123",
 		Kind:           "chat",
@@ -91,4 +99,45 @@ func TestSafetyReviewErrorIsReportedAsRetryableBusy(t *testing.T) {
 	if pErr == nil || pErr.Code != "upstream_safety_review" || !pErr.Retryable || pErr.HTTPStatus != 503 {
 		t.Fatalf("unexpected mapping: %+v", pErr)
 	}
+	pErr = pluginErrorFromUpstreamErr(&stepstudio.APIError{StatusCode: 200, BizCode: "SAFETY_REVIEW_FAILED", Message: "safety review failed"})
+	if pErr == nil || pErr.HTTPStatus != 503 || pErr.Code != "upstream_safety_review" {
+		t.Fatalf("nested review failure must return 503: %+v", pErr)
+	}
+}
+
+func TestReviewMappingPreservesOutcomeStatus(t *testing.T) {
+	for _, review := range []struct {
+		code, message        string
+		decision, outputCode string
+	}{
+		{"", "input did not pass safety review (risk_decision=BLOCK)", "BLOCK", "upstream_safety_review"},
+		{"SAFETY_BLOCK", "内容审核明确拦截，本轮请反馈", "", "upstream_error"},
+		{"SAFETY_REVIEW_FAILED", "未完成内容审核", "", "upstream_safety_review"},
+	} {
+		payload := map[string]any{"code": 0, "biz_code": review.code, "message": review.message, "data": map[string]any{"risk_decision": review.decision}}
+		response := &studioStreamFixtureResponse{status: http.StatusBadRequest, body: []byte(mustMarshalTestJSON(t, payload))}
+		_, _, err := stepstudio.ReadStudioStreamForTest(context.Background(), response.ClientResponse())
+		mapped := pluginErrorFromUpstreamErr(err)
+		if mapped == nil || mapped.HTTPStatus != 400 || mapped.Code != review.outputCode {
+			t.Fatalf("review mapping lost outcome: %v -> %#v", err, mapped)
+		}
+	}
+}
+
+func mustMarshalTestJSON(t *testing.T, value any) string {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+type studioStreamFixtureResponse struct {
+	status int
+	body   []byte
+}
+
+func (response *studioStreamFixtureResponse) ClientResponse() *http.Response {
+	return &http.Response{StatusCode: response.status, Body: io.NopCloser(bytes.NewReader(response.body))}
 }

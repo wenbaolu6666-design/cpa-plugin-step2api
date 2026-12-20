@@ -200,8 +200,8 @@ func (p *Plugin) openStudioTurn(ctx context.Context, client *stepstudio.Client, 
 		},
 		Content: turnText, SystemPrompt: extracted.SystemPrompt, AssetIDs: assets, EnableWebSearch: extracted.EnableWebSearch,
 	}
-	events, errCh, err := startPlaygroundWithFallback(ctx, client, conversation, requested, payload, chat, extracted, turnMessages, p.upstreamWaitBudget())
-	if err != nil {
+	events, errCh, err := startPlaygroundWithFallback(p, ctx, client, conversation, requested, payload, chat, extracted, turnMessages, p.upstreamWaitBudget())
+	if err != nil && !isSafetyReviewError(err) && !strings.Contains(strings.ToLower(err.Error()), "invalid request body") {
 		p.dropConversation(sessionKey)
 	}
 	return events, errCh, err

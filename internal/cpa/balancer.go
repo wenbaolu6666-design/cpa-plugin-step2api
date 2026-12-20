@@ -53,7 +53,7 @@ func (p *Plugin) shouldRouteToStudio(model string) bool {
 
 func (p *Plugin) noteStudioUpstreamFailure(model string, err error) {
 	apiErr, ok := err.(*stepstudio.APIError)
-	if !ok || apiErr == nil {
+	if !ok || apiErr == nil || isSafetyReviewError(err) {
 		return
 	}
 	if apiErr.StatusCode == http.StatusTooManyRequests || isUpstreamRateText(apiErr.Message) || isUpstreamQuotaText(apiErr.Message) {

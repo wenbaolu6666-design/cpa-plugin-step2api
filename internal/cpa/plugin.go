@@ -53,11 +53,12 @@ type Plugin struct {
 
 	slotMu sync.Mutex
 	slots  chan struct{}
+	diagMu sync.Mutex
+	diag   diagSinkFunc
 
 	catalog studioCatalog
-
-	convMu sync.Mutex
-	convs  map[string]*studioConversation
+	convMu  sync.Mutex
+	convs   map[string]*studioConversation
 }
 
 func NewPlugin(hostCall HostCallFunc) *Plugin {
@@ -70,7 +71,7 @@ func NewPlugin(hostCall HostCallFunc) *Plugin {
 		blockedUntil: make(map[string]time.Time),
 		tokenCache:   make(map[string]string),
 	}
-	SetDiagSink(p.diagSink)
+	p.setDiagnosticSink(p.logLine)
 	return p
 }
 
@@ -78,6 +79,12 @@ func (p *Plugin) SetHostCall(fn HostCallFunc) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.hostCall = fn
+}
+
+func (p *Plugin) setDiagnosticSink(fn diagSinkFunc) {
+	p.diagMu.Lock()
+	defer p.diagMu.Unlock()
+	p.diag = fn
 }
 
 func (p *Plugin) Config() PluginConfig {
